@@ -1,4 +1,4 @@
-<#
+﻿<#
 The Claude starter kit's one-time setup. Setup.cmd downloads and runs this.
 
 Explains what it will do and waits for Enter. Lists the programs this computer is missing and installs them after one Enter,
@@ -11,7 +11,7 @@ Both repos are also downloaded into your projects folder. Then it runs your own 
 this computer and automatic updates from your repos. After that nothing comes from the kit.
 Running it again is safe: whatever already exists is kept, and only missing pieces are added.
 #>
-$KitVersion = '1.4.0'
+$KitVersion = '1.4.1'
 $kit = 'DontGoToCollege/claude-starter-kit'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower
@@ -307,10 +307,31 @@ do {
 } until ($pick -eq '1')
 gh auth setup-git --hostname github.com
 if ($LASTEXITCODE -ne 0) { throw "Couldn't let git use the GitHub sign-in (gh auth setup-git)." }
-$repo = "$login/claude-rules"
 $bandRepo = "$login/setup-band"
 # GitHub's private address for this account: commits show your GitHub name, never your real email.
 $noreply = "$($me.id)+$login@users.noreply.github.com"
+
+# --- Your rules repo's name: claude-rules, or the name this computer was set up with last time. If that name is taken
+# by a repo the kit didn't make (no settings.json), it's never touched: pick another name instead.
+function Test-RepoUsed($r) { (Test-Gh api "repos/$r" --silent) -and (Test-Gh api "repos/$r/commits?per_page=1" --silent) }
+$repo = "$login/claude-rules"
+try {
+    $last = ([IO.File]::ReadAllText((Join-Path $HOME '.claude\claude-rules\settings.json')) | ConvertFrom-Json).rulesRepo
+    if ($last -like "$login/*") { $repo = $last }
+} catch { }
+while ((Test-RepoUsed $repo) -and -not (Test-Gh api "repos/$repo/contents/settings.json" --silent)) {
+    $n = 2; while (Test-Gh api "repos/$login/claude-rules-$n" --silent) { $n++ }
+    $pick = Read-Pick "You already have a repo called $repo that the starter kit didn't make" @(
+        "It has no settings.json, so setup leaves it alone. Your rules can go in a repo with another name instead;",
+        'everything works the same.') ([ordered]@{
+        '1' = "use $login/claude-rules-$n (a new private repo)"
+        '2' = "type another name. A new name starts fresh; the name of a repo the kit made before picks up its settings."
+        '3' = 'stop here: nothing is made or changed'
+    }) '1'
+    if ($pick -eq '3') { Stop-Setup 'Stopped: nothing was made or changed.' }
+    $name = if ($pick -eq '1') { "claude-rules-$n" } else { do { $t = (Read-Host '   Repo name (letters, numbers, - _ .)').Trim() } until ($t -match '^[A-Za-z0-9._-]+$'); $t }
+    $repo = "$login/$name"
+}
 
 # --- Is this Windows user already set up? The kit's settings say for whom; the update task names the repo it updates from
 # (any setup like this one has it, the kit's or not). Another repo there means someone else's setup lives here.
@@ -367,12 +388,8 @@ if ($LASTEXITCODE -ne 0 -or -not $kitRef) { $kitRef = 'main' }
 $oldRules = 'replace'
 $localRules = Join-Path $HOME '.claude\CLAUDE.md'
 # No repo, or an empty one from a first run that stopped halfway (GitHub lists no commits for an empty repo).
-$hasRepo = (Test-Gh api "repos/$repo" --silent) -and (Test-Gh api "repos/$repo/commits?per_page=1" --silent)
+$hasRepo = Test-RepoUsed $repo  # a repo the kit made: the name check above ruled out any other
 if ($hasRepo) {
-    if (-not (Test-Gh api "repos/$repo/contents/settings.json" --silent)) {
-        # A claude-rules repo the kit didn't make: never touch it, or anything on this computer.
-        throw "You already have a repo called $repo that the starter kit didn't make (it has no settings.json). Nothing was changed."
-    }
     $settings = (Get-RepoText $repo 'settings.json') | ConvertFrom-Json
     Write-Host "`nFound your settings in $repo, so no questions this time.$(if ($mode -eq 'full') { ' This computer gets set up from them.' })"
     # Your own rules here differ from GitHub's without being an older version: edits made here and never published.
@@ -431,7 +448,7 @@ if ($hasRepo) {
     Write-Host ""
     $yours = @(& { $ErrorActionPreference = 'Continue'; gh repo list $login --limit 200 --json name --jq '.[].name' 2>$null }) | Where-Object { $_ }
     $here = if (Test-Path $full) { @(Get-ChildItem $full -Directory | Select-Object -ExpandProperty Name) } else { @() }
-    $known = @(@($yours) + @($here) | Where-Object { $_ -notin 'claude-rules', 'setup-band', 'handoff' } | Sort-Object -Unique)
+    $known = @(@($yours) + @($here) | Where-Object { $_ -notin 'claude-rules', 'setup-band', 'handoff', $repo.Split('/')[1] } | Sort-Object -Unique)
     Write-Host "3. Anything Claude must never touch?" -ForegroundColor Cyan
     Write-Lines @('Projects you already have stay untouched anyway until you ask Claude to bring them in.',
         'This list is for things you never want touched at all, even by mistake. You can add to it later.')
@@ -484,7 +501,9 @@ $vis = $settings.newRepos
 $handoffRepo = 'DontGoToCollege/handoff'
 if (-not $hasRepo) {
     $parent = & { $ErrorActionPreference = 'Continue'; gh api "repos/$login/handoff" --jq '.parent.full_name' 2>$null }
-    if ($parent -eq $handoffRepo) {
+    if ("$login/handoff" -eq $handoffRepo) {
+        # The plugin's maker: use the original as it is.
+    } elseif ($parent -eq $handoffRepo) {
         $handoffRepo = "$login/handoff"
     } elseif (Test-Gh api "repos/$login/handoff" --silent) {
         Write-Host "You already have a repo called $login/handoff that isn't the plugin, so /handoff comes from the original instead (it updates from its maker)." -ForegroundColor Yellow
