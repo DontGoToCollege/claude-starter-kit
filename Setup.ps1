@@ -11,7 +11,7 @@ Both repos are also downloaded into your projects folder. Then it runs your own 
 this computer and automatic updates from your repos. After that nothing comes from the kit.
 Running it again is safe: whatever already exists is kept, and only missing pieces are added.
 #>
-$KitVersion = '1.4.3'
+$KitVersion = '1.4.4'
 $kit = 'DontGoToCollege/claude-starter-kit'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower

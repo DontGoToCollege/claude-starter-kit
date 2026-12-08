@@ -455,6 +455,20 @@ if ($want.tools.rea) {
 }
 
 if (-not $Quiet) {
-    Write-Host "`nAll set. If Claude is open, close it fully and start it again; then start a new chat to use everything." -ForegroundColor Green
+    # --- Open the Claude app, ready to sign in. Its installer finishes in the background after it reports back, so the app can
+    # take a minute or two to appear: wait up to two minutes for it in the Start menu. Never during the quiet updates.
+    if ((Test-Has $hasClaudeApp) -and (Get-Command Get-StartApps -ErrorAction SilentlyContinue)) {
+        $claudeApp = $null
+        for ($i = 0; $i -lt 24; $i++) {
+            $claudeApp = @(Get-StartApps | Where-Object Name -eq 'Claude')[0]
+            if ($claudeApp) { break }
+            if ($i -eq 0) { Write-Host "Waiting for the Claude app to finish installing (it can take a minute or two to appear)..." }
+            Start-Sleep 5
+        }
+        if ($claudeApp) { Start-Process "shell:AppsFolder\$($claudeApp.AppID)"; Write-Host "Opened the Claude app." }
+        else { Write-Host "The Claude app can take a minute or two to appear in the Start menu: open it from there once it does." }
+    }
+    Write-Host "`nAll set. Sign in to the Claude app (if it was already open, close it fully and start it again), then start a" -ForegroundColor Green
+    Write-Host "new chat to use everything." -ForegroundColor Green
     Write-Host "The first time you run 'claude' in a terminal, it asks you to sign in there too."
 }
