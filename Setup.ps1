@@ -11,7 +11,7 @@ Both repos are also downloaded into your projects folder. Then it runs your own 
 this computer and (if you chose them) automatic updates from your repos. After that nothing comes from the kit.
 Running it again is safe: whatever already exists is kept, and only missing pieces are added.
 #>
-$KitVersion = '1.3.3'
+$KitVersion = '1.3.4'
 $kit = 'DontGoToCollege/claude-starter-kit'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower
@@ -243,6 +243,11 @@ if (-not (Confirm-Program gh GitHub.cli 'GitHub CLI (gh)' 'GitHub''s own command
     Write-Host "`nStopped: nothing was changed. Install the GitHub CLI (https://cli.github.com), then double-click Setup.cmd again."
     exit 2
 }
+if (-not (Confirm-Program git Git.Git 'Git' 'It keeps the history of every project. Claude also uses it to download plugins.' `
+    'setup stops here: your rules repo can''t be made without it. You can install it yourself from https://git-scm.com and run Setup.cmd again.')) {
+    Write-Host "`nStopped: nothing was made. Install Git (https://git-scm.com), then double-click Setup.cmd again."
+    exit 2
+}
 # The account gh used before this run: a run that stops, or only makes repos, switches back to it.
 $startLogin = if (Test-Gh auth status --hostname github.com) { & { $ErrorActionPreference = 'Continue'; gh api user --jq .login 2>$null } }
 function Restore-Gh {
@@ -253,13 +258,16 @@ function Restore-Gh {
 }
 # Stopping on purpose: exit 2 (see the restart outside the Claude app above).
 function Stop-Setup($message) { Restore-Gh; Write-Host "`n$message"; exit 2 }
-# gh's sign-in asks its own questions in this window, which look like setup's: say what they are first.
+# gh's sign-in asks its own questions in this window, which look like setup's. Git set up to use gh first means gh
+# skips "Authenticate Git with your GitHub credentials?" (a no there read like declining setup); the browser step is explained.
 function Connect-GitHub {
-    Write-Host "`nGitHub's own tool (gh) takes over for a moment and asks two things itself:" -ForegroundColor Cyan
-    Write-Host "   'Authenticate Git with your GitHub credentials?'  Press Enter (yes): it lets Git use this sign-in."
-    Write-Host "      Answering no is harmless too: setup turns that on itself right after. It doesn't stop setup."
-    Write-Host "   'Press Enter to open github.com/login/device'  Press Enter: your browser opens. Sign in there, then type"
-    Write-Host "      the code shown here (it's already copied, so you can paste it with Ctrl+V)."
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        & { $ErrorActionPreference = 'Continue'; gh auth setup-git --hostname github.com --force *> $null }
+    }
+    Write-Host "`nGitHub's own tool (gh) takes over for a moment:" -ForegroundColor Cyan
+    Write-Host "   When it says 'Press Enter to open github.com/login/device', press Enter: your browser opens. Sign in there,"
+    Write-Host "   then type the code shown here (it's already copied, so you can paste it with Ctrl+V)."
+    Write-Host "   If it asks 'Authenticate Git with your GitHub credentials?', either answer is fine: setup sets that itself."
     Write-Host "   To stop instead, close this window."
     & { $ErrorActionPreference = 'Continue'; gh auth login --hostname github.com --web --git-protocol https }
 }
@@ -286,10 +294,6 @@ do {
         Connect-GitHub
     }
 } until ($pick -eq '1')
-if (-not (Confirm-Program git Git.Git 'Git' 'It keeps the history of every project. Claude also uses it to download plugins.' `
-    'setup stops here: your rules repo can''t be made without it. You can install it yourself from https://git-scm.com and run Setup.cmd again.')) {
-    Stop-Setup 'Stopped: nothing was made. Install Git (https://git-scm.com), then double-click Setup.cmd again.'
-}
 gh auth setup-git --hostname github.com
 if ($LASTEXITCODE -ne 0) { throw "Couldn't let git use the GitHub sign-in (gh auth setup-git)." }
 $repo = "$login/claude-rules"

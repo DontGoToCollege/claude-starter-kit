@@ -179,13 +179,16 @@ function Confirm-Program($test, $wingetId, $name, $why, $ifNo) {
 # Writes text as UTF-8 without a byte-order mark, which PowerShell 5.1's own file commands would add.
 function Write-Text($path, $text) { [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false)) }
 
-# gh's sign-in asks its own questions in this window, which look like setup's: say what they are first.
+# gh's sign-in asks its own questions in this window, which look like setup's. Git set up to use gh first means gh
+# skips "Authenticate Git with your GitHub credentials?" (a no there read like declining setup); the browser step is explained.
 function Connect-GitHub {
-    Write-Host "`nGitHub's own tool (gh) takes over for a moment and asks two things itself:" -ForegroundColor Cyan
-    Write-Host "   'Authenticate Git with your GitHub credentials?'  Press Enter (yes): it lets Git use this sign-in."
-    Write-Host "      Answering no is harmless too: setup turns that on itself right after. It doesn't stop setup."
-    Write-Host "   'Press Enter to open github.com/login/device'  Press Enter: your browser opens. Sign in there, then type"
-    Write-Host "      the code shown here (it's already copied, so you can paste it with Ctrl+V)."
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        & { $ErrorActionPreference = 'Continue'; gh auth setup-git --hostname github.com --force *> $null }
+    }
+    Write-Host "`nGitHub's own tool (gh) takes over for a moment:" -ForegroundColor Cyan
+    Write-Host "   When it says 'Press Enter to open github.com/login/device', press Enter: your browser opens. Sign in there,"
+    Write-Host "   then type the code shown here (it's already copied, so you can paste it with Ctrl+V)."
+    Write-Host "   If it asks 'Authenticate Git with your GitHub credentials?', either answer is fine: setup sets that itself."
     Write-Host "   To stop instead, close this window."
     & { $ErrorActionPreference = 'Continue'; gh auth login --hostname github.com --web --git-protocol https }
 }
@@ -196,6 +199,9 @@ if (-not (Confirm-Program gh GitHub.cli 'The GitHub CLI (gh)' 'It downloads your
     if ($Quiet) { Write-Host "Skipped: the GitHub CLI isn't installed. Run Get-ClaudeRules.cmd yourself once."; return }
     throw "The GitHub CLI isn't installed. Install it from https://cli.github.com, then run this again."
 }
+# Git before sign-in, so gh's sign-in can skip its Git question.
+$hasGit = Confirm-Program git Git.Git 'Git' 'Claude uses it to download plugins and save your projects to GitHub.' `
+    'skip it. This breaks most of the setup: Claude can''t download plugins or back up projects, and every update says so until Git is installed.'
 if (-not (Test-Gh auth status --hostname github.com)) {
     if ($Quiet) { Write-Host "Skipped: not signed in to GitHub. Run Get-ClaudeRules.cmd yourself once."; return }
     Write-Host "You're not signed in to GitHub yet: sign in as {{GITHUB_NAME}}."
@@ -208,8 +214,6 @@ if (-not (Test-Gh api "repos/$repo" --silent)) {
 }
 
 # --- Git: Claude downloads plugins with it, and commits with my private GitHub address. ---
-$hasGit = Confirm-Program git Git.Git 'Git' 'Claude uses it to download plugins and save your projects to GitHub.' `
-    'skip it. This breaks most of the setup: Claude can''t download plugins or back up projects, and every update says so until Git is installed.'
 if ($hasGit) {
     # Lets git use gh's sign-in, so Claude can download plugins from private repos (setup-band) without a sign-in window.
     gh auth setup-git --hostname github.com
