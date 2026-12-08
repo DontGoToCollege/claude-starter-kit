@@ -5,15 +5,16 @@ Sets up this computer for Claude the way I work: my rules, settings, plugins, to
     .\Get-ClaudeRules.ps1 -Version 1.0.0    the same, with an archived version of the rules
     .\Get-ClaudeRules.ps1 -Quiet            what the update task runs: never asks anything, skips what needs me
 
-Offers to install what's missing first (GitHub CLI, Git, Node.js, the Claude app, Claude Code's command-line tool),
-then signs in to GitHub.
+Lists what's missing first (GitHub CLI, Git, Node.js, the Claude app, Claude Code's command-line tool) and installs it
+after one Enter, then signs in to GitHub.
 Downloads my rules (CLAUDE.md) and settings from {{RULES_REPO}} into this computer's .claude folder, backing up the
 current copies first. Copies the plugins listed in plugins.json, on or off, into .claude\settings.json and installs
 them; adds the tool servers (MCP) switched on there to Claude and takes out the ones switched off; installs the tools
 switched on there (REA); and sets up a Windows task (at every sign-in and weekly) that runs the newest copy of this
 script with -Quiet.
 #>
-param([string]$Version, [switch]$Quiet)
+# -InstallAll: the kit's Setup already listed the missing programs and got an Enter, so don't ask again.
+param([string]$Version, [switch]$Quiet, [switch]$InstallAll)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower
 # Any failure ends with one plain sentence instead of PowerShell's red error text.
@@ -45,7 +46,7 @@ $outside = 'Claude setup (outside the Claude app)'
 # The task's own run never starts another, even if the test were wrong.
 $isOutsideRun = (Get-ScheduledTask -TaskName $outside -ErrorAction SilentlyContinue).State -eq 'Running'
 if ($PSCommandPath -and -not $isOutsideRun -and (Test-InsideClaudeApp)) {
-    $pass = @(if ($Version) { '-Version', $Version }; if ($Quiet) { '-Quiet' }) -join ' '
+    $pass = @(if ($Version) { '-Version', $Version }; if ($Quiet) { '-Quiet' }; if ($InstallAll) { '-InstallAll' }) -join ' '
     # Its own window, so questions and sign-ins work; it stays open only if something went wrong, to show why.
     $run = if ($Quiet) { "/d /c powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" $pass" }
            else { "/d /c powershell -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" $pass || (pause & exit 1)" }
@@ -158,22 +159,31 @@ function Install-Program($test, $wingetId) {
     Test-Has $test
 }
 
-# Asks a yes/no question that says what each answer does. Never asked under -Quiet.
-function Read-YesNo($question, $yes, $no) {
-    Write-Host "`n$question" -ForegroundColor Cyan
-    Write-Host "   y = $yes"
-    Write-Host "   n = $no" -ForegroundColor Yellow
-    do { $a = (Read-Host "   y or n? [y]").Trim().ToLower(); if (-not $a) { $a = 'y' } } until ($a -in 'y', 'n')
-    $a -eq 'y'
-}
-
-# Offers to install a missing program (never under -Quiet). $ifNo says what won't work without it.
-# Returns whether it's there now.
-function Confirm-Program($test, $wingetId, $name, $why, $ifNo) {
+# Installs a missing program, never under -Quiet (the one notice below covers them all). Returns whether it's there now.
+function Confirm-Program($test, $wingetId) {
     if (Test-Has $test) { return $true }
     if ($Quiet) { return $false }
-    if (-not (Read-YesNo "$name isn't installed. $why" 'install it now (with winget, Windows'' own installer, or from its maker if winget can''t run here; Windows may ask you to allow it)' $ifNo)) { return $false }
     Install-Program $test $wingetId
+}
+
+# --- Programs: one notice for everything missing, not a question each. Saying no to any would only break the setup, which
+# closing the window stops just as well. Get-AppxPackage itself fails where Windows' app system is broken: no Claude app then.
+$hasClaudeApp = { try { (Get-AppxPackage | Where-Object PackageFamilyName -like 'Claude_*') -or (Test-Path "$env:LOCALAPPDATA\AnthropicClaude") } catch { $false } }
+$claudeBin = Join-Path $HOME '.local\bin'
+$hasClaudeCli = { (Test-Path (Join-Path $claudeBin 'claude.exe')) -or (Get-Command claude -ErrorAction SilentlyContinue) }
+$missing = @(
+    if (-not (Test-Has gh)) { 'GitHub CLI: downloads your rules from GitHub' }
+    if (-not (Test-Has git)) { 'Git: Claude downloads plugins and backs up your projects with it' }
+    if (-not (Test-Has npm)) { 'Node.js: Ponytail and some tool servers run on it' }
+    if (-not (Test-Has $hasClaudeApp)) { 'the Claude app: where you chat with Claude' }
+    if (-not (Test-Has $hasClaudeCli)) { 'Claude Code''s command-line tool: installs plugins, and runs Claude in a terminal' }
+)
+if ($missing -and -not $Quiet -and -not $InstallAll) {
+    Write-Host "`nThis computer needs:" -ForegroundColor Cyan
+    $missing | ForEach-Object { Write-Host "   - $_" }
+    Write-Host "   They come from winget (Windows' own installer), or straight from their makers if winget can't run here."
+    Write-Host "   Windows may ask you to allow an installer: say yes. To stop instead, close this window."
+    $null = Read-Host "Press Enter to install them"
 }
 
 # Writes text as UTF-8 without a byte-order mark, which PowerShell 5.1's own file commands would add.
@@ -194,14 +204,12 @@ function Connect-GitHub {
 }
 
 # --- GitHub CLI: installed and signed in? ---
-if (-not (Confirm-Program gh GitHub.cli 'The GitHub CLI (gh)' 'It downloads your rules from GitHub.' `
-    'stop here: nothing can be set up without it.')) {
+if (-not (Confirm-Program gh GitHub.cli)) {
     if ($Quiet) { Write-Host "Skipped: the GitHub CLI isn't installed. Run Get-ClaudeRules.cmd yourself once."; return }
     throw "The GitHub CLI isn't installed. Install it from https://cli.github.com, then run this again."
 }
 # Git before sign-in, so gh's sign-in can skip its Git question.
-$hasGit = Confirm-Program git Git.Git 'Git' 'Claude uses it to download plugins and save your projects to GitHub.' `
-    'skip it. This breaks most of the setup: Claude can''t download plugins or back up projects, and every update says so until Git is installed.'
+$hasGit = Confirm-Program git Git.Git
 if (-not (Test-Gh auth status --hostname github.com)) {
     if ($Quiet) { Write-Host "Skipped: not signed in to GitHub. Run Get-ClaudeRules.cmd yourself once."; return }
     Write-Host "You're not signed in to GitHub yet: sign in as {{GITHUB_NAME}}."
@@ -226,27 +234,20 @@ if ($hasGit) {
 } else {
     Write-Host "Skipped: Git isn't installed, so Claude can't download plugins yet. Install it from https://git-scm.com, then run this again."
 }
-$hasNode = Confirm-Program npm OpenJS.NodeJS.LTS 'Node.js' 'Some Claude plugins and tool servers (like ponytail) need it.' `
-    'skip it. Plugins that need it (ponytail, if it''s on) won''t run and Claude may show their errors in chats; tool servers that start with npx won''t load.'
+$hasNode = Confirm-Program npm OpenJS.NodeJS.LTS
 
-# --- The Claude app itself (a Store-style app now; older copies installed into AnthropicClaude). Signing in to it stays mine. ---
-$hasClaudeApp = { (Get-AppxPackage | Where-Object PackageFamilyName -like 'Claude_*') -or (Test-Path "$env:LOCALAPPDATA\AnthropicClaude") }
-# Messages for something you chose not to install don't start with "Skipped", which the band reports as a problem.
-if (-not (Confirm-Program $hasClaudeApp Anthropic.Claude 'The Claude app' "It's where you chat with Claude." `
-    'skip it, if you use Claude in a terminal or will install the app yourself (https://claude.ai/download). Everything else still works.')) {
-    Write-Host "Not installed: the Claude app. Get it from https://claude.ai/download whenever you like."
+# --- The Claude app itself (a Store-style app now; older copies installed into AnthropicClaude). Signing in to it stays mine.
+# Not "Skipped" (which the band reports as a problem): on a Windows whose app system is broken, it can never install.
+if (-not (Confirm-Program $hasClaudeApp Anthropic.Claude)) {
+    Write-Host "Not installed: the Claude app. Get it from https://claude.ai/download, or use Claude in a terminal."
 }
 
 # --- Claude Code's command-line tool (`claude`): installs plugins and tool servers, and opens chats in a terminal.
 # Anthropic's own installer puts it in .local\bin and keeps it updated, but doesn't add that folder to PATH, so this does.
-$claudeBin = Join-Path $HOME '.local\bin'
-$hasClaudeCli = { (Test-Path (Join-Path $claudeBin 'claude.exe')) -or (Get-Command claude -ErrorAction SilentlyContinue) }
 if (-not (Test-Has $hasClaudeCli)) {
     if ($Quiet) {
         Write-Host "Not installed: Claude Code's command-line tool. Run Get-ClaudeRules.cmd yourself to install it."
-    } elseif (Read-YesNo "Claude Code's command-line tool isn't installed. It installs plugins and tool servers right away, and runs Claude in a terminal." `
-        'install it now (Anthropic''s own installer)' `
-        'skip it. Plugins still arrive when you start a chat in the Claude app, but tool servers in plugins.json can''t be added until it, or the app, is installed.') {
+    } else {
         # Its own window: Anthropic's installer ends with 'exit', which would otherwise end this script too.
         & { $ErrorActionPreference = 'Continue'; & powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm https://claude.ai/install.ps1 | iex' }
         if (-not (Test-Path (Join-Path $claudeBin 'claude.exe'))) { throw "Claude Code's command-line tool didn't install. Run this again to retry." }

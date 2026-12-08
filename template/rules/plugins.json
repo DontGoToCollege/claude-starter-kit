@@ -14,9 +14,9 @@
     }
   },
   "enabledPlugins": {
-    "setup-band@setup-band": {{ON_BAND}},
-    "ponytail@ponytail": {{ON_PONYTAIL}},
-    "handoff@handoff": {{ON_HANDOFF}}
+    "setup-band@setup-band": true,
+    "ponytail@ponytail": true,
+    "handoff@handoff": true
   },
   "mcpServers": {},
   "tools": {

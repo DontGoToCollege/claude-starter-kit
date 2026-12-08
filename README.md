@@ -10,21 +10,19 @@ You run it once. It gives you your own copy of everything, on your own GitHub ac
 - A **Claude** account (setup offers to install the Claude app if it's missing)
 - A **GitHub** account. It's free: make one at [github.com/signup](https://github.com/signup) if you don't have one. GitHub is where your rules and projects are backed up.
 
-Setup offers to install anything else it needs (GitHub's own tool, Git, Node.js, the Claude app and Claude Code's command-line tool). It asks first each time and says what happens if you say no.
+Setup installs anything else it needs (GitHub's own tool, Git, Node.js, the Claude app and Claude Code's command-line tool). It lists what's missing first and waits for you to press Enter.
 
 ## Set it up
 
 1. Open the [latest release](https://github.com/DontGoToCollege/claude-starter-kit/releases/latest) and download **Setup.cmd**.
 2. Double-click it. If Windows shows a blue **"Windows protected your PC"** box, click **More info**, then **Run anyway**. Windows does that for any downloaded script.
-3. It first shows what it's going to do. Press Enter to start; nothing has changed until then.
+3. It first shows what it's going to do. Press Enter to start; nothing has changed until then. Then it lists any programs this computer is missing: press Enter again to install them.
 4. If you're not signed in to GitHub, a browser window opens: sign in, and type in the code the black window shows. It then checks that's the account you want, and lets you sign in with a different one.
    If this Windows user is already set up, it says so first. For **you**, running again is safe: it only adds what's missing, and stops to let you publish any rule edits that aren't on GitHub yet. For **someone else**, it asks whether to stop (the suggestion), switch this computer to you, or only make your repos on GitHub and leave the computer alone.
-5. It asks how you want things. Each question says what **y** and **n** mean, and warns you in yellow if an answer would stop something working. Press Enter to take the suggestion in [brackets]:
+5. It asks the few things that are yours to choose. Each says what the answers mean, and warns you in yellow if one would stop something working. Press Enter to take the suggestion in [brackets]:
    - **Where your projects live.** The suggestion is a `Claude Projects` folder in your user folder. (It warns you if the folder is inside OneDrive, Dropbox or similar.)
    - **Private or public** for the projects Claude backs up to GitHub. See below before you answer.
    - **Anything Claude must never touch.** It shows the names of your GitHub repos and project folders; type any you want left alone for good, separated by commas, or just press Enter.
-   - **The status band**, **Ponytail** and **/handoff**: each one explained, each yours to turn on or off.
-   - **Automatic updates**: at every sign-in (the suggestion), weekly, or never.
    - **Your existing rules**, only if this computer already has some: keep them alongside the kit's, replace them, or keep only yours.
 6. It shows a summary of your answers, and what won't work with them. Press Enter to go ahead, or type `n` to stop with nothing made.
 7. When it says **All set**, restart Claude if it's open, and start a new chat.
@@ -51,11 +49,11 @@ Two repos on your GitHub account, both also downloaded into your projects folder
   - **your own setup script** (`Get-ClaudeRules.cmd`): sets up any computer of yours and keeps it up to date
 - **`setup-band`**, a Claude plugin of your own. It's a line above the prompt in Claude that shows whether your rules are current and your projects are backed up, with buttons for whatever needs you. **Projects** downloads any of your GitHub projects onto this computer.
 
-Plus, if you choose them:
+Plus, all switched on (ask Claude any time to switch one off):
 
 - **Ponytail**, a Claude plugin that keeps the code Claude writes short and simple.
 - **/handoff**, a command that saves a long chat's work to a file so a fresh chat can carry on (cheaper and sharper than one very long chat). Setup copies it into your account as a fork, so it only changes when you change it.
-- **Automatic updates.** A Windows task called *Claude rules weekly update* runs your own setup script a minute after every sign-in and on Sundays (or only on Sundays). It brings this computer in line with your repos: your newest rules, plugins and tool servers.
+- **Automatic updates.** A Windows task called *Claude rules weekly update* runs your own setup script a minute after every sign-in and on Sundays. It brings this computer in line with your repos: your newest rules, plugins and tool servers.
 
 ## Using it
 
@@ -93,22 +91,18 @@ Open your own `claude-rules` repo on GitHub, go to its latest release, download 
 
 - **Nothing keeps coming from this kit.** After setup, your computers update only from your own repos. If this kit changes later, you don't get those changes, and you don't need them.
 - **If you already had rules**, setup asks what to do with them. Whatever you pick, your old `CLAUDE.md` is also saved next to the new one as `CLAUDE.md.bak-<date>`, in `C:\Users\<you>\.claude`.
-- **To change automatic updates later**, ask Claude: *"turn my automatic updates off"* (or back on). It changes `updates` in your settings and the next run sets up or removes the task. To switch the band, Ponytail or /handoff on or off, ask Claude to change it in your `plugins.json`.
+- **To switch something off**, ask Claude: *"turn off Ponytail"*, *"turn my automatic updates off"*. Plugins are on or off in your `plugins.json`, and automatic updates are `updates` in your settings (`signin`, `weekly` or `off`); the next update applies it.
 - **Where things are:** your rules at `C:\Users\<you>\.claude\CLAUDE.md`; your settings, the saved setup script and the update log (`last-run.log`) in `C:\Users\<you>\.claude\claude-rules\`.
 
 ## Choices that can break things
 
-Setup warns you about these as you answer. Here they are in one place, with what you'd see and what to do instead.
+Setup warns you about these as you go. Here they are in one place, with what you'd see and what to do instead. To stop setup at any point, close its window: nothing is lost, and running it again picks up where it stopped.
 
 | If you… | What happens | Instead you can… |
 |---|---|---|
-| Say no to **GitHub CLI** or **Git** | Setup stops. Nothing is made: your rules live on GitHub, so it can't go on without them. | Install them yourself ([cli.github.com](https://cli.github.com), [git-scm.com](https://git-scm.com)) and run Setup.cmd again. |
 | Keep **only your own rules** | Claude works like plain Claude: no project folders, repos, versions or releases, and it won't know to publish rule changes. The band and updates still work. | Pick **keep both**: your rules stay, after the kit's. Ask Claude to tidy any clashes. |
-| Turn **automatic updates** off | Rule changes and plugins you add on another computer don't reach this one until you run `Get-ClaudeRules.cmd`. Nothing breaks, but computers drift apart. | Pick **weekly**, or keep it off and press **Update now** when the band says you're behind. |
-| Say no to the **status band** | Nothing tells you when this computer falls behind, an update fails, or a project isn't backed up. | Ask Claude *"is my setup current?"* now and then, or turn the band on later. |
 | Put projects in **OneDrive, Dropbox or similar** | Sync apps and Git fight over files: "file in use" errors, half-synced projects, duplicate files with your computer's name, failing builds. | Use a normal folder like `~\Claude Projects`. GitHub already backs it up. |
 | Pick **public** repos | Everything in a project is public, including file paths with your Windows user name. Copies can't be taken back. | Pick **private**, and make single projects public when you want to share them. |
-| Say no to **Node.js** | Plugins that need it (Ponytail) don't run, and Claude may show their errors in chats. | Install it later by running `Get-ClaudeRules.cmd` again. |
 | Run setup on a Windows **without the Microsoft Store**, or with a broken one (trimmed or modified Windows) | Setup notices winget isn't working and installs it from Microsoft's own download. If that Windows can't run it at all, it downloads GitHub CLI, Git and Node.js straight from their makers instead (only correctly signed installers run). The Claude app can't be installed that way. | Install the Claude app yourself from [claude.ai/download](https://claude.ai/download), or use Claude in a terminal. |
 | Run setup on a **work or school computer** | IT rules may block installs or the update task. Setup says what it couldn't do and carries on with the rest. | Ask IT, or run `Get-ClaudeRules.cmd` by hand to update. |
 | Run setup on a computer **already set up for someone else**, and pick **switch** | Claude's rules, plugin list and update task on that Windows user become yours. Theirs are saved as backups and their repos aren't touched, but plugins their setup turned on stay on. | Pick **stop**, or **repos only** to make your repos without touching the computer. Best of all: use your own Windows user. |

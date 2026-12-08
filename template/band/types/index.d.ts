@@ -19,7 +19,7 @@ export type Status = {
   // A plain sentence when the weekly update needs attention, else null.
   weekly: string | null
   weeklyLastRun: number | null
-  // Automatic updates turned off at setup.
+  // Automatic updates turned off in settings.json.
   updatesOff?: boolean
   projects: Project[]
   tools: ToolVersion[]

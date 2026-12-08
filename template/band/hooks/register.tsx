@@ -141,7 +141,7 @@ async function settingsOf($: EngineInterface, home: string): Promise<Settings | 
       projectsFolder: s.projectsFolder.replace(/^~(?=[\\/]|$)/, home).replace(/\\/g, '/'),
       // GitHub names ignore case, so the list does too. Never listed, cloned or touched.
       handsOff: (s.handsOff ?? []).map(n => n.toLowerCase()),
-      // signin (at sign-in and weekly), weekly, or off: chosen at setup.
+      // signin (at sign-in and weekly, the default), weekly, or off.
       updates: s.updates ?? 'signin',
     }
   } catch {
@@ -170,7 +170,7 @@ async function trackWhatsNew($: EngineInterface, local: string | null, localText
 }
 
 async function weeklyState($: EngineInterface, home: string, now: number, isOff: boolean) {
-  // Turned off at setup: nothing to warn about.
+  // Turned off in settings.json: nothing to warn about.
   if (isOff) return { weekly: null, weeklyLastRun: null, updatesOff: true }
   if (!(await run($, ['schtasks', '/Query', '/TN', TASK])).isOk) {
     return { weekly: "The weekly update isn't set up on this computer.", weeklyLastRun: null }
@@ -380,7 +380,7 @@ async function openDetails($: EngineInterface) {
 // The Details pane: everything the band knows, as Markdown tables.
 function detailsOf(s: Status, now: number, running: string) {
   const rulesState = s.remote === null ? "couldn't check GitHub" : s.isUnpublished ? 'edited, not published' : isBehind(s) ? 'behind' : '✓'
-  const weeklyState = s.updatesOff ? 'off (chosen at setup): run Get-ClaudeRules.cmd yourself to update' : s.weekly ??(s.weeklyLastRun === null ? 'set up; first run still to come' : '✓')
+  const weeklyState = s.updatesOff ? 'off in settings.json: run Get-ClaudeRules.cmd yourself to update' : s.weekly ??(s.weeklyLastRun === null ? 'set up; first run still to come' : '✓')
   const toolRows = s.tools.map(t => {
     const state = t.installed === null ? 'not installed' : isCurrent(t) ? '✓' : `${t.latest} is out: press Update now`
     return `| ${t.name} | ${t.installed ?? '-'} | ${state} |`
