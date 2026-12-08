@@ -179,6 +179,17 @@ function Confirm-Program($test, $wingetId, $name, $why, $ifNo) {
 # Writes text as UTF-8 without a byte-order mark, which PowerShell 5.1's own file commands would add.
 function Write-Text($path, $text) { [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false)) }
 
+# gh's sign-in asks its own questions in this window, which look like setup's: say what they are first.
+function Connect-GitHub {
+    Write-Host "`nGitHub's own tool (gh) takes over for a moment and asks two things itself:" -ForegroundColor Cyan
+    Write-Host "   'Authenticate Git with your GitHub credentials?'  Press Enter (yes): it lets Git use this sign-in."
+    Write-Host "      Answering no is harmless too: setup turns that on itself right after. It doesn't stop setup."
+    Write-Host "   'Press Enter to open github.com/login/device'  Press Enter: your browser opens. Sign in there, then type"
+    Write-Host "      the code shown here (it's already copied, so you can paste it with Ctrl+V)."
+    Write-Host "   To stop instead, close this window."
+    & { $ErrorActionPreference = 'Continue'; gh auth login --hostname github.com --web --git-protocol https }
+}
+
 # --- GitHub CLI: installed and signed in? ---
 if (-not (Confirm-Program gh GitHub.cli 'The GitHub CLI (gh)' 'It downloads your rules from GitHub.' `
     'stop here: nothing can be set up without it.')) {
@@ -187,8 +198,8 @@ if (-not (Confirm-Program gh GitHub.cli 'The GitHub CLI (gh)' 'It downloads your
 }
 if (-not (Test-Gh auth status --hostname github.com)) {
     if ($Quiet) { Write-Host "Skipped: not signed in to GitHub. Run Get-ClaudeRules.cmd yourself once."; return }
-    Write-Host "You're not signed in to GitHub yet. A browser window will open: sign in as {{GITHUB_NAME}} and enter the code shown here."
-    gh auth login --hostname github.com --web --git-protocol https
+    Write-Host "You're not signed in to GitHub yet: sign in as {{GITHUB_NAME}}."
+    Connect-GitHub
     if (-not (Test-Gh auth status --hostname github.com)) { throw "GitHub sign-in didn't finish. Run this again to retry." }
 }
 if (-not (Test-Gh api "repos/$repo" --silent)) {

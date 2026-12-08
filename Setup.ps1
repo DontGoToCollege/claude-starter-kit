@@ -11,7 +11,7 @@ Both repos are also downloaded into your projects folder. Then it runs your own 
 this computer and (if you chose them) automatic updates from your repos. After that nothing comes from the kit.
 Running it again is safe: whatever already exists is kept, and only missing pieces are added.
 #>
-$KitVersion = '1.3.2'
+$KitVersion = '1.3.3'
 $kit = 'DontGoToCollege/claude-starter-kit'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower
@@ -253,10 +253,20 @@ function Restore-Gh {
 }
 # Stopping on purpose: exit 2 (see the restart outside the Claude app above).
 function Stop-Setup($message) { Restore-Gh; Write-Host "`n$message"; exit 2 }
+# gh's sign-in asks its own questions in this window, which look like setup's: say what they are first.
+function Connect-GitHub {
+    Write-Host "`nGitHub's own tool (gh) takes over for a moment and asks two things itself:" -ForegroundColor Cyan
+    Write-Host "   'Authenticate Git with your GitHub credentials?'  Press Enter (yes): it lets Git use this sign-in."
+    Write-Host "      Answering no is harmless too: setup turns that on itself right after. It doesn't stop setup."
+    Write-Host "   'Press Enter to open github.com/login/device'  Press Enter: your browser opens. Sign in there, then type"
+    Write-Host "      the code shown here (it's already copied, so you can paste it with Ctrl+V)."
+    Write-Host "   To stop instead, close this window."
+    & { $ErrorActionPreference = 'Continue'; gh auth login --hostname github.com --web --git-protocol https }
+}
 if (-not $startLogin) {
-    Write-Host "`nYou're not signed in to GitHub yet. A browser window will open: sign in with your own GitHub account"
-    Write-Host "(no account yet? make a free one at https://github.com/signup first), then enter the code shown here."
-    gh auth login --hostname github.com --web --git-protocol https
+    Write-Host "`nYou're not signed in to GitHub yet. Sign in with your own GitHub account"
+    Write-Host "(no account yet? make a free one at https://github.com/signup first)."
+    Connect-GitHub
     if (-not (Test-Gh auth status --hostname github.com)) { throw "GitHub sign-in didn't finish. Run this again to retry." }
 }
 do {
@@ -272,8 +282,8 @@ do {
     if ($pick -eq '3') { Stop-Setup 'Stopped: nothing was made.' }
     if ($pick -eq '2') {
         Write-Host "A browser window will open. If it signs you straight in as $login, sign out of GitHub in the browser first,"
-        Write-Host "then sign in with the other account and enter the code shown here."
-        & { $ErrorActionPreference = 'Continue'; gh auth login --hostname github.com --web --git-protocol https }
+        Write-Host "then sign in with the other account."
+        Connect-GitHub
     }
 } until ($pick -eq '1')
 if (-not (Confirm-Program git Git.Git 'Git' 'It keeps the history of every project. Claude also uses it to download plugins.' `

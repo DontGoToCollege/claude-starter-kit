@@ -2,7 +2,7 @@
 
 Build, test and release recipes, decisions and gotchas, kept in the repo so every computer has them.
 
-`%USERPROFILE%\Music\Claude\Projects\claude-starter-kit` is the public repo DontGoToCollege/claude-starter-kit, started 2026-10-27. 1.3.2 is current. The owner's own claude-rules and rules-band are separate and untouched.
+`%USERPROFILE%\Music\Claude\Projects\claude-starter-kit` is the public repo DontGoToCollege/claude-starter-kit, started 2026-10-27. 1.3.3 is current. The owner's own claude-rules and rules-band are separate and untouched.
 
 - **The owner's goal (2026-10-27):** friends run the kit **once** and are then fully self-sufficient. Nothing should keep pulling from the owner (no automations, no update-from-kit). Feedback from friends comes back through the owner.
 - **Setup.cmd** (the release asset, CRLF) downloads the latest tag's Setup.ps1 to %TEMP% and runs it.
@@ -17,6 +17,7 @@ Build, test and release recipes, decisions and gotchas, kept in the repo so ever
   - It refuses a claude-rules repo that has no settings.json, which keeps the owner's own repo safe.
 - **The friend's Get-ClaudeRules.ps1** is the owner's script made generic: outside-app relaunch, winget bootstrap, Claude app + CLI installs, marketplace add before update, update task per `updates`. Messages for things the friend declined must not start with "Skipped" (the band flags those lines in last-run.log). The band hides the update check when `updates` is off. It adds `mcpServers` from plugins.json (`on` + `config`) through `claude mcp add-json`, quoting the command line by hand (Start-Process). PowerShell 5.1 breaks JSON that holds spaces; tested 2026-10-27 with CLAUDE_CONFIG_DIR set to a scratch folder.
 - **Installing programs (1.3.2):** one shared block in Setup.ps1 and the template (keep both copies the same): `Install-Program` runs `Repair-Winget` only when something is missing (register App Installer; else winget-cli's latest GitHub release msixbundle + DesktopAppInstaller_Dependencies.zip for this arch), then winget, then `Install-Direct`: gh MSI and Git exe from GitHub releases, Node.js LTS MSI from nodejs.org/dist/index.json; Authenticode must be Valid. No maker installer for the Claude app (MSIX). For Store-less or broken Windows (the owner's modded test PC, 2026-12-07); the normal path is unchanged. PowerShell 5.1 passes an Invoke-RestMethod array down a pipeline as one item: assign it to a variable first.
+- **gh's own prompts (1.3.3):** `gh auth login` asks "Authenticate Git with your GitHub credentials?" and "Press Enter to open…" itself (no flag skips the first), and a friend read a "No" there as declining setup. `Connect-GitHub` (in both scripts) explains both prompts before handing over; the script runs `gh auth setup-git` itself afterwards, so either answer works.
 - **Release:** raise `$KitVersion` in Setup.ps1, run `.\build.ps1` (archives a zip, refuses an existing one), commit, push, `gh release create v<v> Setup.cmd`.
 - **Checks:** fill the templates into scratch, then ParseFile the .ps1 files, and run `claude plugin validate` and `claude plugin test` on the filled band. tsc with a scratch tsconfig (see rules-band-project).
 
