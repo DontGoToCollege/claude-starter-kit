@@ -11,7 +11,7 @@ Both repos are also downloaded into your projects folder. Then it runs your own 
 this computer and automatic updates from your repos. After that nothing comes from the kit.
 Running it again is safe: whatever already exists is kept, and only missing pieces are added.
 #>
-$KitVersion = '1.4.1'
+$KitVersion = '1.4.2'
 $kit = 'DontGoToCollege/claude-starter-kit'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower
@@ -320,17 +320,43 @@ try {
     if ($last -like "$login/*") { $repo = $last }
 } catch { }
 while ((Test-RepoUsed $repo) -and -not (Test-Gh api "repos/$repo/contents/settings.json" --silent)) {
+    # The same GitHub account may already have a rules repo the kit made under another name (from another computer).
+    $found = @(& { $ErrorActionPreference = 'Continue'; gh repo list $login --limit 200 --json name --jq '.[].name' 2>$null } |
+        Where-Object { $_ -like 'claude-rules*' -and "$login/$_" -ne $repo } |
+        Where-Object { Test-Gh api "repos/$login/$_/contents/settings.json" --silent } | ForEach-Object { "$login/$_" })
+    # A rules repo with its own setup script (like the one the kit's maker uses) can set up this computer by itself.
+    $hasOwnScript = Test-Gh api "repos/$repo/contents/Get-ClaudeRules.ps1" --silent
     $n = 2; while (Test-Gh api "repos/$login/claude-rules-$n" --silent) { $n++ }
+    $options = [ordered]@{}; $does = @{}; $k = 1
+    foreach ($r in $found) {
+        $options["$k"] = "use $r, the rules repo the kit made for you before (on another computer, say): its settings come along"
+        $does["$k"] = 'kit', $r; $k++
+    }
+    if ($hasOwnScript) {
+        $options["$k"] = "use $repo as it is: setup makes and changes nothing, and runs that repo's own Get-ClaudeRules.ps1
+       to set up this computer (your other setup, not the kit's)"
+        $does["$k"] = 'own', $repo; $k++
+    }
+    $options["$k"] = "make $login/claude-rules-$n, a new private repo for the kit's rules"; $does["$k"] = 'new', "$login/claude-rules-$n"; $k++
+    $options["$k"] = 'type another name. A new name starts fresh; the name of a repo the kit made before picks up its settings.'; $does["$k"] = 'type', $null; $k++
+    $options["$k"] = 'stop here: nothing is made or changed'; $does["$k"] = 'stop', $null
     $pick = Read-Pick "You already have a repo called $repo that the starter kit didn't make" @(
-        "It has no settings.json, so setup leaves it alone. Your rules can go in a repo with another name instead;",
-        'everything works the same.') ([ordered]@{
-        '1' = "use $login/claude-rules-$n (a new private repo)"
-        '2' = "type another name. A new name starts fresh; the name of a repo the kit made before picks up its settings."
-        '3' = 'stop here: nothing is made or changed'
-    }) '1'
-    if ($pick -eq '3') { Stop-Setup 'Stopped: nothing was made or changed.' }
-    $name = if ($pick -eq '1') { "claude-rules-$n" } else { do { $t = (Read-Host '   Repo name (letters, numbers, - _ .)').Trim() } until ($t -match '^[A-Za-z0-9._-]+$'); $t }
-    $repo = "$login/$name"
+        'It has no settings.json, so setup never changes it. Pick what to do:') $options '1'
+    $what, $target = $does[$pick]
+    if ($what -eq 'stop') { Stop-Setup 'Stopped: nothing was made or changed.' }
+    if ($what -eq 'own') {
+        # Its own script, as it is: it signs in, installs and sets up by its own rules. Nothing of the kit's is used.
+        $script = Join-Path $env:TEMP "Get-ClaudeRules-$($login).ps1"
+        [IO.File]::WriteAllText($script, (Get-RepoText $repo 'Get-ClaudeRules.ps1'), [Text.UTF8Encoding]::new($true))
+        Write-Host "`nSetting up this computer with $repo's own Get-ClaudeRules.ps1. The starter kit makes and changes nothing.`n" -ForegroundColor Green
+        & { $ErrorActionPreference = 'Continue'; & powershell -NoProfile -ExecutionPolicy Bypass -File $script }
+        if ($LASTEXITCODE -ne 0) { throw "$repo's own setup script stopped with an error (shown above)." }
+        exit 0
+    }
+    $repo = if ($what -eq 'type') {
+        do { $t = (Read-Host '   Repo name (letters, numbers, - _ .)').Trim() } until ($t -match '^[A-Za-z0-9._-]+$')
+        "$login/$t"
+    } else { $target }
 }
 
 # --- Is this Windows user already set up? The kit's settings say for whom; the update task names the repo it updates from

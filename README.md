@@ -85,7 +85,7 @@ Anything you **never** want Claude to touch, even by mistake (say, a work repo, 
 
 ## On another computer
 
-Open your own `claude-rules` repo on GitHub, go to its latest release, download `Get-ClaudeRules.cmd` and `Get-ClaudeRules.ps1` into the same folder, and double-click `Get-ClaudeRules.cmd`. Sign in with the same GitHub account. Your rules, settings, plugins and tool servers come along. (Double-clicking this kit's `Setup.cmd` there works too: it finds your repos and asks nothing.)
+Open your own `claude-rules` repo on GitHub, go to its latest release, download `Get-ClaudeRules.cmd` and `Get-ClaudeRules.ps1` into the same folder, and double-click `Get-ClaudeRules.cmd`. Sign in with the same GitHub account. Your rules, settings, plugins and tool servers come along. (Double-clicking this kit's `Setup.cmd` there works too: it finds your repos and asks nothing. If your GitHub account already has a `claude-rules` repo the kit didn't make, setup offers to use it as it is, with that repo's own setup script, or to use or make a rules repo under another name.)
 
 ## Good to know
 
