@@ -17,7 +17,8 @@ Setup offers to install anything else it needs (GitHub's own tool, Git, Node.js,
 1. Open the [latest release](https://github.com/DontGoToCollege/claude-starter-kit/releases/latest) and download **Setup.cmd**.
 2. Double-click it. If Windows shows a blue **"Windows protected your PC"** box, click **More info**, then **Run anyway**. Windows does that for any downloaded script.
 3. It first shows what it's going to do. Press Enter to start; nothing has changed until then.
-4. If you're not signed in to GitHub, a browser window opens: sign in, and type in the code the black window shows. It then checks that's the account you want.
+4. If you're not signed in to GitHub, a browser window opens: sign in, and type in the code the black window shows. It then checks that's the account you want, and lets you sign in with a different one.
+   If this Windows user is already set up, it says so first. For **you**, running again is safe: it only adds what's missing, and stops to let you publish any rule edits that aren't on GitHub yet. For **someone else**, it asks whether to stop (the suggestion), switch this computer to you, or only make your repos on GitHub and leave the computer alone.
 5. It asks how you want things. Each question says what **y** and **n** mean, and warns you in yellow if an answer would stop something working. Press Enter to take the suggestion in [brackets]:
    - **Where your projects live.** The suggestion is a `Claude Projects` folder in your user folder. (It warns you if the folder is inside OneDrive, Dropbox or similar.)
    - **Private or public** for the projects Claude backs up to GitHub. See below before you answer.
@@ -109,6 +110,8 @@ Setup warns you about these as you answer. Here they are in one place, with what
 | Pick **public** repos | Everything in a project is public, including file paths with your Windows user name. Copies can't be taken back. | Pick **private**, and make single projects public when you want to share them. |
 | Say no to **Node.js** | Plugins that need it (Ponytail) don't run, and Claude may show their errors in chats. | Install it later by running `Get-ClaudeRules.cmd` again. |
 | Run setup on a **work or school computer** | IT rules may block installs or the update task. Setup says what it couldn't do and carries on with the rest. | Ask IT, or run `Get-ClaudeRules.cmd` by hand to update. |
+| Run setup on a computer **already set up for someone else**, and pick **switch** | Claude's rules, plugin list and update task on that Windows user become yours. Theirs are saved as backups and their repos aren't touched, but plugins their setup turned on stay on. | Pick **stop**, or **repos only** to make your repos without touching the computer. Best of all: use your own Windows user. |
+| Run setup **again** with rule edits you haven't published | Setup notices and suggests stopping so you can publish them. If you go on, this computer gets GitHub's copy (yours is saved as a backup). | Ask Claude *"publish my rules"*, then run setup again. |
 | Run setup **from inside a Claude chat** | It opens its own window outside the Claude app and runs there (the Claude app's private storage would hide your GitHub sign-in). Answer the questions in that window. | Double-click Setup.cmd in File Explorer. |
 
 ## What's in this repo

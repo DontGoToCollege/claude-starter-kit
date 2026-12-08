@@ -11,13 +11,15 @@ Both repos are also downloaded into your projects folder. Then it runs your own 
 this computer and (if you chose them) automatic updates from your repos. After that nothing comes from the kit.
 Running it again is safe: whatever already exists is kept, and only missing pieces are added.
 #>
-$KitVersion = '1.3.0'
+$KitVersion = '1.3.1'
 $kit = 'DontGoToCollege/claude-starter-kit'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower
 # Any failure ends with one plain sentence instead of PowerShell's red error text.
 trap {
     Write-Host "`nSomething went wrong: $($_.Exception.Message)" -ForegroundColor Red
+    # Repos only never keeps another GitHub account switched on (Restore-Gh is defined further down).
+    if ($mode -eq 'repos' -and (Get-Command Restore-Gh -ErrorAction SilentlyContinue)) { Restore-Gh }
     Write-Host "Nothing was lost. Fix that if you can, then double-click Setup.cmd again."
     exit 1
 }
@@ -108,6 +110,7 @@ It takes about 5 to 15 minutes, mostly downloads.
 Good to know:
  - Nothing is deleted. Before it replaces Claude's rules or settings on this computer, it saves the old copy next to it
    (named ...bak-<date>).
+ - If this Windows user is already set up, for you or for someone else, it says so and asks before changing anything.
  - You can stop at any time by closing this window. Running Setup.cmd again picks up where it stopped.
  - Windows may ask "Do you want to allow this app to make changes?" for an installer. That's expected: say yes.
  - On a work or school computer, IT rules may block installs or Windows tasks. Setup says plainly what it couldn't do.
@@ -164,24 +167,42 @@ if (-not (Confirm-Program gh GitHub.cli 'GitHub CLI (gh)' 'GitHub''s own command
     Write-Host "`nStopped: nothing was changed. Install the GitHub CLI (https://cli.github.com), then double-click Setup.cmd again."
     exit 2
 }
-if (-not (Test-Gh auth status --hostname github.com)) {
+# The account gh used before this run: a run that stops, or only makes repos, switches back to it.
+$startLogin = if (Test-Gh auth status --hostname github.com) { & { $ErrorActionPreference = 'Continue'; gh api user --jq .login 2>$null } }
+function Restore-Gh {
+    if ($startLogin -and $login -and $startLogin -ne $login) {
+        & { $ErrorActionPreference = 'Continue'; gh auth switch --hostname github.com --user $startLogin *> $null }
+        Write-Host "Switched GitHub back to $startLogin. ($login stays signed in too; 'gh auth switch' moves between them.)"
+    }
+}
+# Stopping on purpose: exit 2 (see the restart outside the Claude app above).
+function Stop-Setup($message) { Restore-Gh; Write-Host "`n$message"; exit 2 }
+if (-not $startLogin) {
     Write-Host "`nYou're not signed in to GitHub yet. A browser window will open: sign in with your own GitHub account"
     Write-Host "(no account yet? make a free one at https://github.com/signup first), then enter the code shown here."
     gh auth login --hostname github.com --web --git-protocol https
     if (-not (Test-Gh auth status --hostname github.com)) { throw "GitHub sign-in didn't finish. Run this again to retry." }
 }
-$me = gh api user | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or -not $me.login) { throw "Couldn't read your GitHub account." }
-$login = $me.login
-if (-not (Read-YesNo "You're signed in to GitHub as $login" 'Your repos will be made in this account, and Claude will back up your projects to it.' `
-    "yes, that's the right account" 'stop here, so nothing is made in the wrong account.')) {
-    Write-Host "`nStopped: nothing was made. Open a terminal, run 'gh auth logout', then double-click Setup.cmd again and sign in with the right account."
-    exit 2
-}
+do {
+    $me = gh api user | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or -not $me.login) { throw "Couldn't read your GitHub account." }
+    $login = $me.login
+    $pick = Read-Pick "You're signed in to GitHub as $login" 'Your repos will be made in this account, and Claude will back up your projects to it.' ([ordered]@{
+        '1' = "use $login"
+        '2' = "sign in with a different GitHub account now. $login stays signed in too, and setup switches back to it if it stops
+       early or only makes repos."
+        '3' = 'stop here, so nothing is made in the wrong account'
+    }) '1'
+    if ($pick -eq '3') { Stop-Setup 'Stopped: nothing was made.' }
+    if ($pick -eq '2') {
+        Write-Host "A browser window will open. If it signs you straight in as $login, sign out of GitHub in the browser first,"
+        Write-Host "then sign in with the other account and enter the code shown here."
+        & { $ErrorActionPreference = 'Continue'; gh auth login --hostname github.com --web --git-protocol https }
+    }
+} until ($pick -eq '1')
 if (-not (Confirm-Program git Git.Git 'Git' 'It keeps the history of every project. Claude also uses it to download plugins.' `
     'setup stops here: your rules repo can''t be made without it. You can install it yourself from https://git-scm.com and run Setup.cmd again.')) {
-    Write-Host "`nStopped: nothing was made. Install Git (https://git-scm.com), then double-click Setup.cmd again."
-    exit 2
+    Stop-Setup 'Stopped: nothing was made. Install Git (https://git-scm.com), then double-click Setup.cmd again.'
 }
 gh auth setup-git --hostname github.com
 if ($LASTEXITCODE -ne 0) { throw "Couldn't let git use the GitHub sign-in (gh auth setup-git)." }
@@ -189,8 +210,43 @@ $repo = "$login/claude-rules"
 $bandRepo = "$login/setup-band"
 # GitHub's private address for this account: commits show your GitHub name, never your real email.
 $noreply = "$($me.id)+$login@users.noreply.github.com"
+
+# --- Is this Windows user already set up? The kit's settings say for whom; the update task names the repo it updates from
+# (any setup like this one has it, the kit's or not). Another repo there means someone else's setup lives here.
+$mode = 'full'  # full: repos and this computer; repos: only the repos on GitHub
+$mineDir = Join-Path $HOME '.claude\claude-rules'
+$setRepos = @()
+try {
+    $s = [IO.File]::ReadAllText((Join-Path $mineDir 'settings.json')) | ConvertFrom-Json
+    $setRepos += $(if ($s.rulesRepo) { $s.rulesRepo } elseif ($s.owner) { "$($s.owner)/claude-rules" })
+} catch { }
+$taskInfo = (Get-ScheduledTask -TaskName 'Claude rules weekly update' -ErrorAction SilentlyContinue).Description
+if ($taskInfo -match 'github\.com/(\S+?)\.\s+Log') { $setRepos += $Matches[1] }
+$others = @($setRepos | Where-Object { $_ -and $_ -ne $repo } | Select-Object -Unique)
+if ($others) {
+    $who = ($others | ForEach-Object { $_.Split('/')[0] } | Select-Object -Unique) -join ' and '
+    Write-Host "`nThis Windows user already has a Claude setup, and it belongs to $who (it updates from $($others -join ', '))." -ForegroundColor Yellow
+    $pick = Read-Pick "Set up $login here anyway?" "Here's what each choice does:" ([ordered]@{
+        '1' = 'stop here (recommended if you''re not sure): nothing is made or changed.'
+        '2' = "switch this Windows user to ${login}: Claude's rules, plugin list and update task here become ${login}'s.
+       The current rules and settings are saved next to them (...bak-<date>). ${who}'s repos, projects and chats aren't
+       touched; to switch back, $who runs Get-ClaudeRules.cmd from their own setup, signed in to GitHub as themselves.
+       Plugins the old setup switched on stay on (two status bands, say): ask Claude to turn off any you don't want."
+        '3' = "make ${login}'s repos on GitHub only, and leave this computer exactly as it is. Good for testing, or to set up
+       $login on another computer later (with Get-ClaudeRules.cmd from ${login}'s claude-rules repo)."
+    }) '1'
+    if ($pick -eq '1') { Stop-Setup 'Stopped: nothing was made or changed.' }
+    if ($pick -eq '3') { $mode = 'repos' }
+    else { Write-Lines "! From now on Claude on this Windows user follows ${login}'s rules, and the update task updates from $repo." Yellow }
+} elseif ($setRepos) {
+    Write-Host "`nThis computer is already set up for you ($repo). Running again only adds what's missing and brings it up to date;" -ForegroundColor Green
+    Write-Host "nothing in your repos is replaced." -ForegroundColor Green
+}
+
 $gitEmail = & { $ErrorActionPreference = 'Continue'; git config --global user.email 2>$null }
-if (-not $gitEmail) {
+if ($mode -eq 'repos') {
+    # This computer stays as it is, git's settings included: the kit's commits name $login by themselves (Add-Missing).
+} elseif (-not $gitEmail) {
     git config --global user.name $login
     git config --global user.email $noreply
     Write-Host "Set git's name and email to $login's private GitHub address."
@@ -218,8 +274,28 @@ if ($hasRepo) {
         throw "You already have a repo called $repo that the starter kit didn't make (it has no settings.json). Nothing was changed."
     }
     $settings = (Get-RepoText $repo 'settings.json') | ConvertFrom-Json
-    Write-Host "`nFound your settings in $repo, so no questions this time. This computer gets set up from them."
-    if (Test-Path $localRules) { Write-Host "Your rules from $repo replace this computer's current Claude rules; the old copy is saved next to them." }
+    Write-Host "`nFound your settings in $repo, so no questions this time.$(if ($mode -eq 'full') { ' This computer gets set up from them.' })"
+    # Your own rules here differ from GitHub's without being an older version: edits made here and never published.
+    if ($mode -eq 'full' -and -not $others -and (Test-Path $localRules)) {
+        $rulesHere = [IO.File]::ReadAllText($localRules)
+        $rulesThere = Get-RepoText $repo 'CLAUDE.md'
+        $vOf = { param($t) [regex]::Match($t, 'Rules version: (\d+\.\d+(?:\.\d+)?)').Groups[1].Value }
+        $vHere = & $vOf $rulesHere; $vThere = & $vOf $rulesThere
+        $isSame = ($rulesHere -replace "`r", '').Trim() -eq ($rulesThere -replace "`r", '').Trim()
+        $isBehind = $vHere -and $vThere -and ([version]$vHere -lt [version]$vThere)
+        if ($isBehind) {
+            Write-Host "This computer's rules ($vHere) get updated to $vThere."
+        } elseif (-not $isSame) {
+            $pick = Read-Pick "This computer's rules have changes that aren't on GitHub" `
+                @("$localRules differs from the copy in $repo, and isn't an older version of it:",
+                  'most likely edits made on this computer that were never published.') ([ordered]@{
+                '1' = 'stop, so you can publish them first (recommended): ask Claude "publish my rules", then run Setup.cmd again.'
+                '2' = "go on: this computer gets GitHub's copy. These changes are saved as CLAUDE.md.bak-<date>, but Claude stops
+       following them."
+            }) '1'
+            if ($pick -eq '1') { Stop-Setup 'Stopped: nothing was changed. Publish your rules, then run Setup.cmd again.' }
+        }
+    }
     $null = Read-Host "Press Enter to go ahead, or close this window to stop"
 } else {
     Write-Host "`nWelcome, $login. A few questions, asked only this once. Press Enter to take the answer in [brackets]." -ForegroundColor Cyan
@@ -296,7 +372,8 @@ if ($hasRepo) {
         $notes += 'No automatic updates: run Get-ClaudeRules.cmd (or press Update now on the band) to bring this computer up to date.'
     }
 
-    if ((Test-Path $localRules) -and ([IO.File]::ReadAllText($localRules)).Trim()) {
+    # Only your own existing rules: on someone else's setup, or with repos only, this computer's rules aren't yours to bring along.
+    if ($mode -eq 'full' -and -not $others -and (Test-Path $localRules) -and ([IO.File]::ReadAllText($localRules)).Trim()) {
         $oldRules = Read-Pick '8. This computer already has rules for Claude' `
             @("Claude follows $localRules in every chat. Setup brings its own rules, which tell Claude how this whole setup works.") `
             ([ordered]@{
@@ -326,18 +403,19 @@ if ($hasRepo) {
         "Ponytail:            $(& $on $want.ponytail)"
         "/handoff:            $(& $on $want.handoff)"
         "Automatic updates:   $(@{ signin = 'at sign-in and on Sundays'; weekly = 'Sundays'; off = 'off' }[$updates])"
-        $(if (Test-Path $localRules) { "Your existing rules: $(@{ both = 'kept, after the kit''s'; replace = 'replaced (backup kept)'; mine = 'kept on their own' }[$oldRules])" })
+        "This computer:       $(if ($mode -eq 'repos') { 'left exactly as it is (repos only)' } elseif ($others) { "switches from $who to $login" } else { "set up for $login" })"
+        $(if ($mode -eq 'full' -and -not $others -and (Test-Path $localRules)) { "Your existing rules: $(@{ both = 'kept, after the kit''s'; replace = 'replaced (backup kept)'; mine = 'kept on their own' }[$oldRules])" })
     )
     if ($notes) { Write-Host "`nWith these choices:" -ForegroundColor Yellow; Write-Lines ($notes | ForEach-Object { "- $_" }) Yellow }
     # setup-band's repo is made even when the band is off, so switching it on later just works.
-    Write-Host "`nNext: make $repo (private), $bandRepo ($vis)$(if ($want.handoff) { " and the $login/handoff fork" }) on GitHub, then set up this computer."
+    Write-Host "`nNext: make $repo (private), $bandRepo ($vis)$(if ($want.handoff) { " and the $login/handoff fork" }) on GitHub$(if ($mode -eq 'full') { ', then set up this computer' })."
     Write-Host 'Everything above can be changed later by asking Claude.'
     if ((Read-Host "Press Enter to go ahead, or type n to stop (nothing has been made yet; run Setup.cmd again to choose differently)") -match '^n') {
-        Write-Host "Stopped: nothing was made."
-        exit 2
+        Stop-Setup 'Stopped: nothing was made.'
     }
 }
-$full = Expand-Folder $settings.projectsFolder
+# Repos only: the clones go to a temporary folder (removed at the end), so nothing lands in this computer's projects folder.
+$full = if ($mode -eq 'repos') { Join-Path $env:TEMP "claude-starter-kit-$login" } else { Expand-Folder $settings.projectsFolder }
 $vis = $settings.newRepos
 
 # --- handoff: your own fork, so the plugin changes only when you change it. ---
@@ -416,7 +494,7 @@ function Add-Missing($clone, $name, $files, $message, $releaseFiles) {
     }
     if ($added.Count -gt 0) {
         Invoke-Git -C $clone add -A | Out-Null
-        if (-not (Invoke-Git -C $clone commit -q -m $message)) { throw "Couldn't save the new files in $clone." }
+        if (-not (Invoke-Git -C $clone -c "user.name=$login" -c "user.email=$noreply" commit -q -m $message)) { throw "Couldn't save the new files in $clone." }
         if (-not (Invoke-Git -C $clone push -q -u origin HEAD)) { throw "Couldn't back up $name to GitHub. Run this again to retry." }
         Write-Host "Added to $name`: $($added -join ', ')"
     }
@@ -438,7 +516,7 @@ $rules['LICENSE'] = 'template/LICENSE'
 $list = Join-Path $rulesDir 'plugins.json'
 if ((Test-Path $list) -and ($old = [IO.File]::ReadAllText($list)) -match 'claude-starter-kit') {
     Write-Text $list $old.Replace('DontGoToCollege/claude-starter-kit', $bandRepo).Replace('"claude-starter-kit"', '"setup-band"').Replace('setup-band@claude-starter-kit', 'setup-band@setup-band')
-    Invoke-Git -C $rulesDir commit -q -am 'Plugins: my own setup-band' | Out-Null
+    Invoke-Git -C $rulesDir -c "user.name=$login" -c "user.email=$noreply" commit -q -am 'Plugins: my own setup-band' | Out-Null
 }
 Add-Missing $rulesDir $repo $rules 'Rules 1.0.0, from the Claude starter kit' @('Versions\Archive\CLAUDE-1.0.0.md', 'Get-ClaudeRules.cmd', 'Get-ClaudeRules.ps1')
 
@@ -449,6 +527,15 @@ foreach ($f in '.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 
     'tests/projects.test.tsx', 'tsconfig.json', '.gitignore', 'README.md') { $band[$f] = "template/band/$f" }
 $band['LICENSE'] = 'template/LICENSE'
 Add-Missing $bandDir $bandRepo $band 'setup-band 1.0.0, from the Claude starter kit' @()
+
+if ($mode -eq 'repos') {
+    Remove-Item -Recurse -Force $full -ErrorAction SilentlyContinue
+    Write-Host "`nDone: $login's repos are ready on GitHub, and this computer was left as it was." -ForegroundColor Green
+    Write-Host "To set up a computer for $login, download Get-ClaudeRules.cmd and Get-ClaudeRules.ps1 from the latest release of"
+    Write-Host "github.com/$repo, put them in one folder and double-click Get-ClaudeRules.cmd (signed in to GitHub as $login)."
+    Restore-Gh
+    exit 0
+}
 
 # --- This computer: your own setup script, from your own repo, does the rest (and keeps doing it, if you chose updates). ---
 Write-Host "`nYour repos are ready. Now setting up this computer from them.`n" -ForegroundColor Green

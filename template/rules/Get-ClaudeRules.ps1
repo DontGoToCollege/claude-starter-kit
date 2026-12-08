@@ -312,12 +312,14 @@ if ($mode -notin 'signin', 'weekly', 'off') { $mode = 'signin' }
 $task = 'Claude rules weekly update'  # the band looks for this name
 $existing = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
 $hasLogon = [bool]($existing.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' })
+# A task that updates from another repo belongs to a setup this computer just switched away from: it's replaced.
+$isOurs = $existing.Description -like "*github.com/$repo.*"
 if ($mode -eq 'off') {
     if ($existing) {
         Unregister-ScheduledTask -TaskName $task -Confirm:$false
         Write-Host "Removed the automatic update task: updates are off in settings.json. Run Get-ClaudeRules.cmd to update."
     }
-} elseif (-not $existing -or $hasLogon -ne ($mode -eq 'signin')) {
+} elseif (-not $existing -or -not $isOurs -or $hasLogon -ne ($mode -eq 'signin')) {
     $log = Join-Path $selfDir 'last-run.log'
     # cmd does the logging: redirecting inside PowerShell 5.1 would turn npm's and gh's progress messages into errors.
     $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/d /c powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$self`" -Quiet > `"$log`" 2>&1"

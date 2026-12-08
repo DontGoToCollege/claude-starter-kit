@@ -2,13 +2,14 @@
 
 Build, test and release recipes, decisions and gotchas, kept in the repo so every computer has them.
 
-`%USERPROFILE%\Music\Claude\Projects\claude-starter-kit` is the public repo DontGoToCollege/claude-starter-kit, started 2026-10-27. 1.3.0 is current. The owner's own claude-rules and rules-band are separate and untouched.
+`%USERPROFILE%\Music\Claude\Projects\claude-starter-kit` is the public repo DontGoToCollege/claude-starter-kit, started 2026-10-27. 1.3.1 is current. The owner's own claude-rules and rules-band are separate and untouched.
 
 - **The owner's goal (2026-10-27):** friends run the kit **once** and are then fully self-sufficient. Nothing should keep pulling from the owner (no automations, no update-from-kit). Feedback from friends comes back through the owner.
 - **Setup.cmd** (the release asset, CRLF) downloads the latest tag's Setup.ps1 to %TEMP% and runs it.
   - Setup.ps1 (1.3.0, 2026-12-07) first shows what it will do and waits for Enter. Every question says what y and n mean, with a yellow "If you pick n" warning where a choice breaks something; a summary lists "With these choices" notes and needs Enter before anything is made. Stopping on purpose exits 2 (failure 1). **Owner's requirement (2026-12-07):** keep it that way for every new option: what happens, how, what could go wrong, and alternatives for anything that would break the flow.
   - Questions: folder (warns on OneDrive/Dropbox/etc.), private/public, hands-off, band, ponytail, handoff, updates (signin/weekly/off, saved as `updates` in settings.json), and, only if ~.claudeCLAUDE.md exists, keep both / replace / only mine. Or it reads settings.json from an existing repo and asks nothing.
-  - It confirms the GitHub account, and offers to switch git's global email to the noreply address if it's a real one.
+  - 1.3.1: it confirms the GitHub account (use it / sign in with another / stop), then checks whether this Windows user is already set up: `~.claudeclaude-rulessettings.json` and the update task's Description (`github.com/<repo>. Log`, the owner's task has it too). Another repo there: stop (default) / switch / repos only (clones in %TEMP%, computer and git config untouched, gh switched back). Same repo: "already set up", and on a rerun it stops for unpublished rule edits (differs and not an older version). Stop paths go through Stop-Setup (gh back to the starting account, exit 2). The kit's commits pass `-c user.name/email`, so they never use someone else's git identity. The template replaces an update task whose Description names another repo.
+  - It offers to switch git's global email to the noreply address if it's a real one.
   - Run from a Claude chat it copies itself to ~.claude and reruns outside the MSIX app through a one-off task (same task name as the template's, so Get-ClaudeRules doesn't relaunch again).
   - handoff comes as a fork in the friend's account (`{{HANDOFF_REPO}}`); plugin on/off are blanks `{{ON_BAND}}` etc. in template plugins.json.
   - It makes `<login>/claude-rules` (always private) and `<login>/setup-band` (the friend's public/private choice) from `template/rules` and `template/band`, filling in the `{{BLANKS}}`. It adds only missing files, upgrades a 1.0.0 plugins.json, and makes a v1.0.0 Release.
