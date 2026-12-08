@@ -3,7 +3,7 @@
 A mod for Claude Code: a line above the prompt that shows whether this computer's Claude setup is current and backed up.
 
 - **Rules:** this computer's rules version against the one in my claude-rules repo, and whether I've edited them without publishing.
-- **Weekly update:** whether the "Claude rules weekly update" task is set up and ran lately without problems.
+- **Automatic update:** whether the "Claude rules weekly update" task is set up and ran lately without problems (nothing, if I turned updates off at setup).
 - **Projects:** which folders in my projects folder have changes that aren't backed up to GitHub yet.
 - **Plugins and tools:** whether each one switched on in my `plugins.json` is installed and current.
 

@@ -1,37 +1,142 @@
 <#
 The Claude starter kit's one-time setup. Setup.cmd downloads and runs this.
 
-Installs what's missing (GitHub CLI, Git) after a y/n and signs you in to GitHub, asks three questions, then makes
-your own copies of everything, under your own GitHub account:
+Explains what it will do and waits for Enter. Installs what's missing (GitHub CLI, Git) after a y/n and signs you in to
+GitHub, then asks how you want things, each choice explained (what yes and no mean, and what could break). After a
+summary and your go-ahead, it makes your own copies of everything, under your own GitHub account:
     <you>/claude-rules   your rules, settings, plugin list, and your own setup and publish scripts
     <you>/setup-band     the status band above Claude's prompt, as a plugin of your own
-Both are also downloaded into your projects folder. Then it runs your own Get-ClaudeRules.ps1, which sets up this
-computer and a weekly update from your repos. After that nothing comes from the kit: everything is yours to change.
+    <you>/handoff        a fork of the handoff plugin, if you want /handoff
+Both repos are also downloaded into your projects folder. Then it runs your own Get-ClaudeRules.ps1, which sets up
+this computer and (if you chose them) automatic updates from your repos. After that nothing comes from the kit.
 Running it again is safe: whatever already exists is kept, and only missing pieces are added.
 #>
-$KitVersion = '1.2.0'
+$KitVersion = '1.3.0'
 $kit = 'DontGoToCollege/claude-starter-kit'
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower
 # Any failure ends with one plain sentence instead of PowerShell's red error text.
 trap {
     Write-Host "`nSomething went wrong: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Nothing was lost. Fix that if you can, then double-click Setup.cmd again."
     exit 1
 }
-Write-Host "Claude starter kit $KitVersion`n"
 # Runs gh quietly and reports success. 'Continue' here: PowerShell 5.1 turns hidden error output into a crash under 'Stop'.
 function Test-Gh { $ErrorActionPreference = 'Continue'; & gh @args *> $null; $LASTEXITCODE -eq 0 }
 # Runs git quietly; returns whether it worked.
 function Invoke-Git { $ErrorActionPreference = 'Continue'; & git @args *> $null; $LASTEXITCODE -eq 0 }
+# A fresh install isn't on this window's PATH yet: reload it from Windows.
+function Update-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
 
-# Offers to install a missing program with winget. Returns whether it's there now.
-function Confirm-Program($command, $wingetId, $name, $why) {
+# --- Started from a Claude chat, this runs inside the Claude app, a Store-style (MSIX) app: Windows quietly moves anything
+# written under AppData\Roaming into the app's private storage, so gh's GitHub sign-in would be invisible to everything else
+# and the setup would look done but fail later. So it starts itself again outside the app, through a one-off Windows task.
+# A test file shows whether a write lands in the app's storage. The copy goes to .claude, which isn't redirected.
+function Test-InsideClaudeApp {
+    $probe = "claude-rules-probe-$PID.tmp"
+    try { [IO.File]::WriteAllText((Join-Path $env:APPDATA $probe), '') } catch { return $false }
+    $trapped = [bool](Get-ChildItem "$env:LOCALAPPDATA\Packages\Claude_*\LocalCache\Roaming\$probe" -ErrorAction SilentlyContinue)
+    Remove-Item (Join-Path $env:APPDATA $probe) -ErrorAction SilentlyContinue
+    $trapped
+}
+$outside = 'Claude setup (outside the Claude app)'
+# The task's own run never starts another, even if the test were wrong. Get-ClaudeRules.ps1 checks the same task.
+$isOutsideRun = (Get-ScheduledTask -TaskName $outside -ErrorAction SilentlyContinue).State -eq 'Running'
+if ($PSCommandPath -and -not $isOutsideRun -and (Test-InsideClaudeApp)) {
+    $copy = Join-Path $HOME '.claude\claude-starter-kit-setup.ps1'
+    New-Item -ItemType Directory -Force (Split-Path $copy) | Out-Null
+    Copy-Item $PSCommandPath $copy -Force
+    # Exit 2 means you stopped it on purpose; 1 means it failed, so the window stays open to show why.
+    $run = "/d /c powershell -NoProfile -ExecutionPolicy Bypass -File `"$copy`" & if errorlevel 2 (exit 2) else if errorlevel 1 (pause & exit 1)"
+    try {
+        Register-ScheduledTask -TaskName $outside -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $run) `
+            -Principal (New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive) -Force | Out-Null
+    } catch {
+        throw "This was started from inside the Claude app, and Windows wouldn't let it restart itself outside (often IT rules on a work computer). Close this, open File Explorer and double-click Setup.cmd there instead."
+    }
+    Write-Host "Running the setup outside the Claude app, in a window of its own: answer its questions there."
+    Start-ScheduledTask -TaskName $outside
+    # 267011: hasn't started yet; 267009: still running.
+    do { Start-Sleep 2; $code = (Get-ScheduledTaskInfo -TaskName $outside).LastTaskResult } while ($code -in 267009, 267011)
+    Unregister-ScheduledTask -TaskName $outside -Confirm:$false
+    if ($code -eq 2) { Write-Host "Setup stopped where you chose to stop, in its own window. Run Setup.cmd again whenever you like."; exit 0 }
+    if ($code -ne 0) { throw "The setup outside the Claude app didn't finish (code $code). Its window said why." }
+    Write-Host "All set (it ran outside the Claude app)." -ForegroundColor Green
+    exit 0
+}
+
+# --- Questions. Each one says what it is, what yes and no do, and (in yellow) what could break. ---
+function Write-Lines($lines, $color) { foreach ($l in @($lines)) { if ($l) { if ($color) { Write-Host "   $l" -ForegroundColor $color } else { Write-Host "   $l" } } } }
+# Returns $true for yes.
+function Read-YesNo($title, $what, $yes, $no, $warnNo, $default = 'y') {
+    Write-Host "`n$title" -ForegroundColor Cyan
+    Write-Lines $what
+    Write-Host "   y = $yes"
+    Write-Host "   n = $no"
+    if ($warnNo) {
+        $w = @($warnNo)
+        Write-Lines (@("! If you pick n: $($w[0])") + @($w | Select-Object -Skip 1 | ForEach-Object { "  $_" })) Yellow
+    }
+    do { $a = (Read-Host "   y or n? [$default]").Trim().ToLower(); if (-not $a) { $a = $default } } until ($a -in 'y', 'n')
+    $a -eq 'y'
+}
+# $options: ordered key -> explanation. Returns the key picked.
+function Read-Pick($title, $what, $options, $default) {
+    Write-Host "`n$title" -ForegroundColor Cyan
+    Write-Lines $what
+    foreach ($o in $options.GetEnumerator()) { Write-Host "   $($o.Key) = $($o.Value)" }
+    do { $a = (Read-Host "   $(@($options.Keys) -join ', ')? [$default]").Trim().ToLower(); if (-not $a) { $a = $default } } until ($a -in @($options.Keys))
+    $a
+}
+
+Write-Host "Claude starter kit $KitVersion`n" -ForegroundColor Cyan
+Write-Host @"
+This sets up Claude on this computer with a tested way of working: Claude keeps each project in its own folder,
+backs it up to GitHub, numbers its versions, and follows rules you can change. Here's what happens, in order:
+
+ 1. It checks for two programs it needs (GitHub's command-line tool and Git). Anything missing is installed only if you say yes.
+ 2. It signs you in to GitHub in your browser. A free account is enough.
+ 3. It asks how you want things. Each question says what yes and no mean, and warns you if a choice would stop something
+    working. Nothing is made until you've seen a summary of your answers and said go.
+ 4. It makes repos in your GitHub account: claude-rules (always private: your rules, settings and setup scripts) and
+    setup-band (the status band above Claude's prompt), plus a copy of the handoff plugin if you want it.
+ 5. It sets up this computer from those repos: Claude's rules and plugins, the other programs Claude uses (Node.js, the
+    Claude app, Claude Code's command-line tool; each one asked first), and automatic updates if you want them.
+
+It takes about 5 to 15 minutes, mostly downloads.
+
+Good to know:
+ - Nothing is deleted. Before it replaces Claude's rules or settings on this computer, it saves the old copy next to it
+   (named ...bak-<date>).
+ - You can stop at any time by closing this window. Running Setup.cmd again picks up where it stopped.
+ - Windows may ask "Do you want to allow this app to make changes?" for an installer. That's expected: say yes.
+ - On a work or school computer, IT rules may block installs or Windows tasks. Setup says plainly what it couldn't do.
+ - If Claude is open, restart it at the end so it picks up the new rules and plugins.
+ - After this, nothing comes from this kit again: everything lives in your own repos and is yours to change.
+"@
+$null = Read-Host "Press Enter to start, or close this window to stop (nothing has changed yet)"
+
+# --- winget (Windows' package manager) installs the programs. A brand-new Windows has it, but only switches it on once the
+# Store has updated it, which can take a while after the first sign-in; registering it here does the same thing right away.
+if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    try { Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction Stop } catch { }
+    Update-Path
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Write-Host "Getting Windows' package manager (winget) from Microsoft..."
+        $bundle = Join-Path $env:TEMP 'winget.msixbundle'
+        try { Invoke-WebRequest https://aka.ms/getwinget -OutFile $bundle -UseBasicParsing; Add-AppxPackage $bundle -ErrorAction Stop } catch { }
+        Update-Path
+    }
+}
+$noWinget = "Windows' package manager (winget) isn't ready yet. Open the Microsoft Store, search for 'App Installer', click Update (or Get), then run this again."
+
+# Offers to install a missing program with winget, explaining what no means. Returns whether it's there now.
+function Confirm-Program($command, $wingetId, $name, $why, $ifNo) {
     if (Get-Command $command -ErrorAction SilentlyContinue) { return $true }
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return $false }
-    if ((Read-Host "$name isn't installed. $why Install it now? (y/n)") -notmatch '^y') { return $false }
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw $noWinget }
+    if (-not (Read-YesNo "$name isn't installed" $why "install it now (Windows' own installer, winget, does it)" $ifNo)) { return $false }
     winget install --id $wingetId --exact --source winget --accept-package-agreements --accept-source-agreements
-    # A fresh install isn't on this window's PATH yet: reload it from Windows.
-    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    Update-Path
     [bool](Get-Command $command -ErrorAction SilentlyContinue)
 }
 
@@ -54,37 +159,57 @@ function Get-RepoText($from, $path, $ref) {
 }
 
 # --- GitHub CLI and Git: installed and signed in? ---
-if (-not (Confirm-Program gh GitHub.cli 'The GitHub CLI (gh)' 'It keeps your rules and projects on GitHub.')) {
-    throw "The GitHub CLI isn't installed. Install it from https://cli.github.com, then run this again."
+if (-not (Confirm-Program gh GitHub.cli 'GitHub CLI (gh)' 'GitHub''s own command-line tool. Setup uses it to make your repos; Claude uses it to back up your projects.' `
+    'setup stops here, since it can''t make your repos without it. You can install it yourself from https://cli.github.com and run Setup.cmd again.')) {
+    Write-Host "`nStopped: nothing was changed. Install the GitHub CLI (https://cli.github.com), then double-click Setup.cmd again."
+    exit 2
 }
 if (-not (Test-Gh auth status --hostname github.com)) {
-    Write-Host "You're not signed in to GitHub yet. A browser window will open: sign in with your own GitHub account"
+    Write-Host "`nYou're not signed in to GitHub yet. A browser window will open: sign in with your own GitHub account"
     Write-Host "(no account yet? make a free one at https://github.com/signup first), then enter the code shown here."
     gh auth login --hostname github.com --web --git-protocol https
     if (-not (Test-Gh auth status --hostname github.com)) { throw "GitHub sign-in didn't finish. Run this again to retry." }
 }
-if (-not (Confirm-Program git Git.Git 'Git' 'Claude uses it to download plugins and save your projects to GitHub.')) {
-    throw "Git is needed to keep your rules on GitHub. Install it from https://git-scm.com, then run this again."
-}
-gh auth setup-git --hostname github.com
-if ($LASTEXITCODE -ne 0) { throw "Couldn't let git use the GitHub sign-in (gh auth setup-git)." }
 $me = gh api user | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or -not $me.login) { throw "Couldn't read your GitHub account." }
 $login = $me.login
+if (-not (Read-YesNo "You're signed in to GitHub as $login" 'Your repos will be made in this account, and Claude will back up your projects to it.' `
+    "yes, that's the right account" 'stop here, so nothing is made in the wrong account.')) {
+    Write-Host "`nStopped: nothing was made. Open a terminal, run 'gh auth logout', then double-click Setup.cmd again and sign in with the right account."
+    exit 2
+}
+if (-not (Confirm-Program git Git.Git 'Git' 'It keeps the history of every project. Claude also uses it to download plugins.' `
+    'setup stops here: your rules repo can''t be made without it. You can install it yourself from https://git-scm.com and run Setup.cmd again.')) {
+    Write-Host "`nStopped: nothing was made. Install Git (https://git-scm.com), then double-click Setup.cmd again."
+    exit 2
+}
+gh auth setup-git --hostname github.com
+if ($LASTEXITCODE -ne 0) { throw "Couldn't let git use the GitHub sign-in (gh auth setup-git)." }
 $repo = "$login/claude-rules"
 $bandRepo = "$login/setup-band"
 # GitHub's private address for this account: commits show your GitHub name, never your real email.
 $noreply = "$($me.id)+$login@users.noreply.github.com"
-if (-not (git config --global user.email)) {
+$gitEmail = & { $ErrorActionPreference = 'Continue'; git config --global user.email 2>$null }
+if (-not $gitEmail) {
     git config --global user.name $login
     git config --global user.email $noreply
     Write-Host "Set git's name and email to $login's private GitHub address."
+} elseif ($gitEmail -notlike '*@users.noreply.github.com' -and (Read-YesNo "Git on this computer already uses the email $gitEmail" `
+    'Every commit records that email, and anyone who can see a repo can read it.' `
+    "switch to GitHub's private address ($noreply). Your future commits in every project on this computer use it." `
+    "keep $gitEmail." "commits in your repos show $gitEmail, and in a public repo anyone can read it.")) {
+    git config --global user.email $noreply
+    Write-Host "Git now uses $login's private GitHub address."
 }
 # The kit's newest release; 'main' only before the first one.
 $kitRef = & { $ErrorActionPreference = 'Continue'; gh api "repos/$kit/releases/latest" --jq .tag_name 2>$null }
 if ($LASTEXITCODE -ne 0 -or -not $kitRef) { $kitRef = 'main' }
 
-# --- Your settings: from your claude-rules repo if you have one, else three questions. ---
+# --- Your settings: from your claude-rules repo if you have one, else the questions. ---
+# Plugins and existing rules only matter for a new repo; a repo made earlier keeps its own plugin list and rules.
+$want = @{ band = $true; ponytail = $true; handoff = $true }
+$oldRules = 'replace'
+$localRules = Join-Path $HOME '.claude\CLAUDE.md'
 # No repo, or an empty one from a first run that stopped halfway (GitHub lists no commits for an empty repo).
 $hasRepo = (Test-Gh api "repos/$repo" --silent) -and (Test-Gh api "repos/$repo/commits?per_page=1" --silent)
 if ($hasRepo) {
@@ -93,46 +218,154 @@ if ($hasRepo) {
         throw "You already have a repo called $repo that the starter kit didn't make (it has no settings.json). Nothing was changed."
     }
     $settings = (Get-RepoText $repo 'settings.json') | ConvertFrom-Json
-    Write-Host "Found your settings in $repo."
+    Write-Host "`nFound your settings in $repo, so no questions this time. This computer gets set up from them."
+    if (Test-Path $localRules) { Write-Host "Your rules from $repo replace this computer's current Claude rules; the old copy is saved next to them." }
+    $null = Read-Host "Press Enter to go ahead, or close this window to stop"
 } else {
-    Write-Host "Welcome, $login. Three quick questions, asked only this once. Press Enter to take the answer in [brackets].`n" -ForegroundColor Cyan
+    Write-Host "`nWelcome, $login. A few questions, asked only this once. Press Enter to take the answer in [brackets]." -ForegroundColor Cyan
+    $notes = @()  # what won't work with these answers, for the summary
 
-    $folder = Read-Host "1. Where should your projects live? [~\Claude Projects]  (~ is your user folder)"
-    if (-not $folder) { $folder = '~\Claude Projects' }
-    if ($folder -notmatch '^~([\\/]|$)' -and -not [IO.Path]::IsPathRooted($folder)) { throw "'$folder' isn't a full folder path like D:\Projects or ~\Claude Projects." }
-    # Inside your user folder: kept as ~\..., so the same setting works on your other computers.
-    $full = (Expand-Folder $folder).TrimEnd('\')
-    $folder = if ($full.StartsWith("$HOME\", [StringComparison]::OrdinalIgnoreCase)) { '~' + $full.Substring($HOME.Length) } else { $full }
+    do {
+        Write-Host "`n1. Where should your projects live?" -ForegroundColor Cyan
+        Write-Lines 'Every project Claude makes gets its own folder in here. ~ is your user folder.'
+        $folder = Read-Host "   Folder [~\Claude Projects]"
+        if (-not $folder) { $folder = '~\Claude Projects' }
+        if ($folder -notmatch '^~([\\/]|$)' -and -not [IO.Path]::IsPathRooted($folder)) { Write-Host "   '$folder' isn't a full folder path like D:\Projects or ~\Claude Projects." -ForegroundColor Yellow; continue }
+        # Inside your user folder: kept as ~\..., so the same setting works on your other computers.
+        $full = (Expand-Folder $folder).TrimEnd('\')
+        $folder = if ($full.StartsWith("$HOME\", [StringComparison]::OrdinalIgnoreCase)) { '~' + $full.Substring($HOME.Length) } else { $full }
+        $synced = $full -match '\\(OneDrive|Dropbox|Google Drive|iCloud ?Drive|Box)( [^\\]*)?(\\|$)'
+        if (-not $synced) { break }
+        if (Read-YesNo 'That folder is synced by a cloud drive app' `
+            @('Cloud drive apps and Git both change the same files. That can give "file in use" errors, half-synced projects,',
+              'duplicate files with your computer''s name added, and builds that fail. GitHub already backs your projects up.') `
+            'keep this folder anyway' 'pick another folder (recommended), like ~\Claude Projects' $null 'n') {
+            $notes += 'Your projects folder is synced by a cloud drive app: if Git or builds show odd errors, pause syncing or move the folder.'
+            break
+        }
+    } while ($true)
 
-    Write-Host ""
-    Write-Host "2. Every project Claude makes for you gets backed up to its own GitHub repo." -ForegroundColor Yellow
-    Write-Host "   public  = anyone on the internet can see and download that project's code."
-    Write-Host "   private = only you can see it (you can still make one public later, by asking Claude)."
-    do { $vis = (Read-Host "   public or private? [private]").Trim().ToLower(); if (-not $vis) { $vis = 'private' } } until ($vis -in 'public', 'private')
+    $vis = if (Read-YesNo '2. Should the projects Claude makes be private?' `
+        @('Every project gets backed up to its own GitHub repo. Your rules repo is always private, whatever you pick here.') `
+        'private: only you can see them. You can still make one public later by asking Claude.' `
+        'public: anyone on the internet can see and download their code.' `
+        @('whatever goes into a project is public: notes, file paths with your Windows user name, test data. Claude checks before',
+          'each push, but once something is public, others may already have copied it.')) { 'private' } else { 'public' }
 
     Write-Host ""
     $yours = @(& { $ErrorActionPreference = 'Continue'; gh repo list $login --limit 200 --json name --jq '.[].name' 2>$null }) | Where-Object { $_ }
     $here = if (Test-Path $full) { @(Get-ChildItem $full -Directory | Select-Object -ExpandProperty Name) } else { @() }
-    $known = @(@($yours) + @($here) | Where-Object { $_ -notin 'claude-rules', 'setup-band' } | Sort-Object -Unique)
-    Write-Host "3. Anything Claude must never touch? Older projects stay untouched anyway until you ask Claude to bring them in;"
-    Write-Host "   this list is for things you never want touched at all, even by mistake."
-    if ($known.Count -gt 0) { Write-Host "   Your GitHub repos and project folders now: $($known -join ', ')" }
+    $known = @(@($yours) + @($here) | Where-Object { $_ -notin 'claude-rules', 'setup-band', 'handoff' } | Sort-Object -Unique)
+    Write-Host "3. Anything Claude must never touch?" -ForegroundColor Cyan
+    Write-Lines @('Projects you already have stay untouched anyway until you ask Claude to bring them in.',
+        'This list is for things you never want touched at all, even by mistake. You can add to it later.')
+    if ($known.Count -gt 0) { Write-Lines "Your GitHub repos and project folders now: $($known -join ', ')" }
     $handsOff = @((Read-Host "   Names, separated by commas, or Enter for none") -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
+    $want.band = Read-YesNo '4. A status band above Claude''s prompt?' `
+        @('A line above where you type that says when something needs you: this computer is behind your rules, an update failed,',
+          'rule changes aren''t saved to GitHub yet, or a project isn''t backed up. It has Update now and Details buttons.') `
+        'show it (it''s your own plugin, setup-band, in your own repo)' 'no band' `
+        @('nothing tells you when this computer falls behind, an update fails or a project isn''t backed up. You''d find out',
+          'by asking Claude "is my setup current?". To add it later, ask Claude to switch setup-band on in plugins.json.')
+    if (-not $want.band) { $notes += 'No status band: ask Claude "is my setup current?" now and then.' }
+
+    $want.ponytail = Read-YesNo '5. Ponytail: lean code from Claude?' `
+        @('A plugin that makes Claude write the smallest code that fully does the job, and say what it skipped. Made by',
+          'DietrichGebert on GitHub; it updates from its maker by itself. It needs Node.js, which setup offers later.') `
+        'turn it on' 'Claude writes code in its usual style' $null
+    $want.handoff = Read-YesNo '6. The /handoff command?' `
+        @('Long chats get slow and use up your Claude limits faster, since every reply re-reads the whole chat. /handoff saves the',
+          'work so far to a file, so a fresh chat carries on from it. Setup copies the plugin into your GitHub account as',
+          "$login/handoff (a public fork; it's public code already), so it changes only when you change it.") `
+        'add /handoff' 'no /handoff: start fresh chats yourself, and Claude compacts long chats by itself' $null
+
+    $updates = Read-Pick '7. Keep this computer up to date by itself?' `
+        @('Your rules and plugin list live in your claude-rules repo. A Windows task (shown in Task Scheduler as "Claude rules',
+          'weekly update") can run your setup script quietly, in the background, to bring this computer in line with them.') `
+        ([ordered]@{
+            '1' = 'yes, a minute after every sign-in and on Sundays (recommended): changes from your other computers arrive within a day'
+            '2' = 'only on Sundays at noon (or at the next start if the computer was off)'
+            '3' = 'no automatic updates: you double-click Get-ClaudeRules.cmd when you want one'
+        }) '1'
+    $updates = @{ '1' = 'signin'; '2' = 'weekly'; '3' = 'off' }[$updates]
+    if ($updates -eq 'off') {
+        Write-Lines @('! With no automatic updates, rule changes and plugins you add on another computer never reach this one until you',
+            '  run Get-ClaudeRules.cmd. The band (if on) shows "behind GitHub" with an Update now button when that happens.',
+            '  To turn them on later, ask Claude to set "updates" to "signin" in your settings.json and publish.') Yellow
+        $notes += 'No automatic updates: run Get-ClaudeRules.cmd (or press Update now on the band) to bring this computer up to date.'
+    }
+
+    if ((Test-Path $localRules) -and ([IO.File]::ReadAllText($localRules)).Trim()) {
+        $oldRules = Read-Pick '8. This computer already has rules for Claude' `
+            @("Claude follows $localRules in every chat. Setup brings its own rules, which tell Claude how this whole setup works.") `
+            ([ordered]@{
+                '1' = 'keep both (recommended): the kit''s rules first, then yours under "My earlier rules". If they disagree,
+       Claude may get mixed instructions; ask it to tidy them up later.'
+                '2' = 'replace yours with the kit''s. Yours are saved next to it (CLAUDE.md.bak-<date>), but Claude stops following them.'
+                '3' = 'keep only yours (for experts). This breaks most of the setup: Claude won''t know about your projects folder,
+       repos, versions or publishing rule changes, so it works like plain Claude. Only the band and the update task still work.'
+            }) '1'
+        $oldRules = @{ '1' = 'both'; '2' = 'replace'; '3' = 'mine' }[$oldRules]
+        if ($oldRules -eq 'mine') { $notes += 'Only your own rules: Claude won''t follow the kit''s way of working (folders, repos, versions, publishing).' }
+    }
+
     $settings = [pscustomobject][ordered]@{
-        owner = $login; rulesRepo = $repo; projectsFolder = $folder; newRepos = $vis; handsOff = $handsOff; since = (Get-Date -Format 'yyyy-MM-dd')
+        owner = $login; rulesRepo = $repo; projectsFolder = $folder; newRepos = $vis; handsOff = $handsOff
+        since = (Get-Date -Format 'yyyy-MM-dd'); updates = $updates
+    }
+
+    # --- Summary, then the go-ahead. Nothing has been made on GitHub or in the projects folder yet. ---
+    $on = { param($b) if ($b) { 'yes' } else { 'no' } }
+    Write-Host "`nHere's what you chose:" -ForegroundColor Cyan
+    Write-Lines @(
+        "Projects folder:     $folder"
+        "New project repos:   $vis"
+        "Never touch:         $(if ($handsOff) { $handsOff -join ', ' } else { '(nothing listed)' })"
+        "Status band:         $(& $on $want.band)"
+        "Ponytail:            $(& $on $want.ponytail)"
+        "/handoff:            $(& $on $want.handoff)"
+        "Automatic updates:   $(@{ signin = 'at sign-in and on Sundays'; weekly = 'Sundays'; off = 'off' }[$updates])"
+        $(if (Test-Path $localRules) { "Your existing rules: $(@{ both = 'kept, after the kit''s'; replace = 'replaced (backup kept)'; mine = 'kept on their own' }[$oldRules])" })
+    )
+    if ($notes) { Write-Host "`nWith these choices:" -ForegroundColor Yellow; Write-Lines ($notes | ForEach-Object { "- $_" }) Yellow }
+    # setup-band's repo is made even when the band is off, so switching it on later just works.
+    Write-Host "`nNext: make $repo (private), $bandRepo ($vis)$(if ($want.handoff) { " and the $login/handoff fork" }) on GitHub, then set up this computer."
+    Write-Host 'Everything above can be changed later by asking Claude.'
+    if ((Read-Host "Press Enter to go ahead, or type n to stop (nothing has been made yet; run Setup.cmd again to choose differently)") -match '^n') {
+        Write-Host "Stopped: nothing was made."
+        exit 2
     }
 }
 $full = Expand-Folder $settings.projectsFolder
 $vis = $settings.newRepos
+
+# --- handoff: your own fork, so the plugin changes only when you change it. ---
+$handoffRepo = 'DontGoToCollege/handoff'
+if ($want.handoff -and -not $hasRepo) {
+    $parent = & { $ErrorActionPreference = 'Continue'; gh api "repos/$login/handoff" --jq '.parent.full_name' 2>$null }
+    if ($parent -eq $handoffRepo) {
+        $handoffRepo = "$login/handoff"
+    } elseif (Test-Gh api "repos/$login/handoff" --silent) {
+        Write-Host "You already have a repo called $login/handoff that isn't the plugin, so /handoff comes from the original instead (it updates from its maker)." -ForegroundColor Yellow
+    } elseif (Test-Gh repo fork $handoffRepo --clone=false --default-branch-only) {
+        $handoffRepo = "$login/handoff"
+        Write-Host "Copied the handoff plugin to github.com/$handoffRepo"
+    } else {
+        Write-Host "Couldn't copy the handoff plugin to your account, so /handoff comes from the original instead (it updates from its maker)." -ForegroundColor Yellow
+    }
+}
+
 $note = if ($vis -eq 'public') {
     'I chose public at setup: anyone can see and download the code, so the check before every push matters.'
 } else {
     'I chose private at setup: only I can see them. To share a project, ask me first, then make just that repo public.'
 }
+$json = { param($b) if ($b) { 'true' } else { 'false' } }
 $blanks = [ordered]@{
     GITHUB_NAME = $login; RULES_REPO = $repo; BAND_REPO = $bandRepo; NOREPLY_EMAIL = $noreply; PROJECTS_FOLDER = $settings.projectsFolder
     REPO_VISIBILITY = $vis; VISIBILITY_NOTE = $note; START_DATE = $settings.since; YEAR = (Get-Date).Year
+    HANDOFF_REPO = $handoffRepo; ON_BAND = & $json $want.band; ON_PONYTAIL = & $json $want.ponytail; ON_HANDOFF = & $json $want.handoff
 }
 # A kit file with your details filled in.
 function Get-KitFile($path) {
@@ -140,6 +373,15 @@ function Get-KitFile($path) {
     foreach ($b in $blanks.GetEnumerator()) { $text = $text.Replace("{{$($b.Key)}}", [string]$b.Value) }
     if ($text -match '\{\{[A-Z_]+\}\}') { throw "The kit's $path has a blank nobody filled in: $($Matches[0])." }
     $text
+}
+# Your first rules: the kit's, yours, or both, as you chose.
+function Get-FirstRules {
+    $old = if ($oldRules -ne 'replace') { [IO.File]::ReadAllText($localRules).Trim() }
+    switch ($oldRules) {
+        'mine' { "# How I work`n`nRules version: 1.0.0`n`n$old`n" }
+        'both' { (Get-KitFile 'template/rules/CLAUDE.md').TrimEnd() + "`n`n## My earlier rules`n`n$old`n" }
+        default { Get-KitFile 'template/rules/CLAUDE.md' }
+    }
 }
 
 # Your repo on GitHub and its folder in your projects folder, made if missing. A run that stopped halfway left the repo
@@ -189,7 +431,7 @@ function Add-Missing($clone, $name, $files, $message, $releaseFiles) {
 # --- Your claude-rules ---
 $rulesDir = Get-OwnRepo $repo 'private' 'My Claude rules, settings and setup'
 # Where each file goes in your repo -> the kit file it comes from (filled in), or a script block that makes it.
-$rules = [ordered]@{ 'CLAUDE.md' = 'template/rules/CLAUDE.md'; 'Versions\Archive\CLAUDE-1.0.0.md' = 'template/rules/CLAUDE.md'; 'settings.json' = { $settings | ConvertTo-Json } }
+$rules = [ordered]@{ 'CLAUDE.md' = { Get-FirstRules }; 'Versions\Archive\CLAUDE-1.0.0.md' = { Get-FirstRules }; 'settings.json' = { $settings | ConvertTo-Json } }
 foreach ($f in 'plugins.json', 'README.md', 'Get-ClaudeRules.cmd', 'Get-ClaudeRules.ps1', 'Publish-ClaudeRules.ps1') { $rules[$f] = "template/rules/$f" }
 $rules['LICENSE'] = 'template/LICENSE'
 # Made by kit 1.0.0, whose plugin list used the kit's own band: from now on it's your own.
@@ -200,7 +442,7 @@ if ((Test-Path $list) -and ($old = [IO.File]::ReadAllText($list)) -match 'claude
 }
 Add-Missing $rulesDir $repo $rules 'Rules 1.0.0, from the Claude starter kit' @('Versions\Archive\CLAUDE-1.0.0.md', 'Get-ClaudeRules.cmd', 'Get-ClaudeRules.ps1')
 
-# --- Your setup-band: the kit's band, as a plugin of your own. ---
+# --- Your setup-band: the kit's band, as a plugin of your own. Made even when it's off, so switching it on later just works. ---
 $bandDir = Get-OwnRepo $bandRepo $vis 'The status band above my Claude prompt: is my setup current and backed up?'
 $band = [ordered]@{}
 foreach ($f in '.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'hooks/hooks.json', 'hooks/register.tsx', 'types/index.d.ts',
@@ -208,6 +450,6 @@ foreach ($f in '.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 
 $band['LICENSE'] = 'template/LICENSE'
 Add-Missing $bandDir $bandRepo $band 'setup-band 1.0.0, from the Claude starter kit' @()
 
-# --- This computer: your own setup script, from your own repo, does the rest (and keeps doing it every week). ---
+# --- This computer: your own setup script, from your own repo, does the rest (and keeps doing it, if you chose updates). ---
 Write-Host "`nYour repos are ready. Now setting up this computer from them.`n" -ForegroundColor Green
 & (Join-Path $rulesDir 'Get-ClaudeRules.ps1')

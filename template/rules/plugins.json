@@ -7,11 +7,16 @@
     "ponytail": {
       "source": { "source": "github", "repo": "DietrichGebert/ponytail" },
       "autoUpdate": true
+    },
+    "handoff": {
+      "source": { "source": "github", "repo": "{{HANDOFF_REPO}}" },
+      "autoUpdate": true
     }
   },
   "enabledPlugins": {
-    "setup-band@setup-band": true,
-    "ponytail@ponytail": true
+    "setup-band@setup-band": {{ON_BAND}},
+    "ponytail@ponytail": {{ON_PONYTAIL}},
+    "handoff@handoff": {{ON_HANDOFF}}
   },
   "mcpServers": {},
   "tools": {

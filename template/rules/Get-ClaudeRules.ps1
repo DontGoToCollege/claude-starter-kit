@@ -3,16 +3,19 @@ Sets up this computer for Claude the way I work: my rules, settings, plugins, to
 
     .\Get-ClaudeRules.ps1                   everything, newest rules
     .\Get-ClaudeRules.ps1 -Version 1.0.0    the same, with an archived version of the rules
-    .\Get-ClaudeRules.ps1 -Quiet            what the weekly task runs: never asks anything, skips what needs me
+    .\Get-ClaudeRules.ps1 -Quiet            what the update task runs: never asks anything, skips what needs me
 
-Offers to install what's missing first (GitHub CLI, Git, Node.js), then signs in to GitHub.
+Offers to install what's missing first (GitHub CLI, Git, Node.js, the Claude app, Claude Code's command-line tool),
+then signs in to GitHub.
 Downloads my rules (CLAUDE.md) and settings from {{RULES_REPO}} into this computer's .claude folder, backing up the
 current copies first. Copies the plugins listed in plugins.json, on or off, into .claude\settings.json and installs
 them; adds the tool servers (MCP) switched on there to Claude and takes out the ones switched off; installs the tools
-switched on there (REA); and sets up a weekly Windows task that runs the newest copy of this script with -Quiet.
+switched on there (REA); and sets up a Windows task (at every sign-in and weekly) that runs the newest copy of this
+script with -Quiet.
 #>
 param([string]$Version, [switch]$Quiet)
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower
 # Any failure ends with one plain sentence instead of PowerShell's red error text.
 trap {
     Write-Host "`nSomething went wrong: $($_.Exception.Message)" -ForegroundColor Red
@@ -22,25 +25,91 @@ trap {
 $repo = '{{RULES_REPO}}'
 # Runs gh quietly and reports success. 'Continue' here: PowerShell 5.1 turns hidden error output into a crash under 'Stop'.
 function Test-Gh { $ErrorActionPreference = 'Continue'; & gh @args *> $null; $LASTEXITCODE -eq 0 }
-if ($Quiet) { Write-Host "Weekly update, $(Get-Date -Format 'yyyy-MM-dd HH:mm')" }
+if ($Quiet) { Write-Host "Update, $(Get-Date -Format 'yyyy-MM-dd HH:mm')" }
 
-# Offers to install a missing program with winget (never under -Quiet). Returns whether it's there now.
-function Confirm-Program($command, $wingetId, $name, $why) {
-    if (Get-Command $command -ErrorAction SilentlyContinue) { return $true }
+# A fresh install isn't on this window's PATH yet: reload it from Windows.
+function Update-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+# $test is a command name, or a scriptblock that says whether something is installed.
+function Test-Has($test) { if ($test -is [scriptblock]) { [bool](& $test) } else { [bool](Get-Command $test -ErrorAction SilentlyContinue) } }
+
+# --- Run from a Claude chat, this script is inside the Claude app, a Store-style (MSIX) app: Windows quietly moves anything it
+# writes under AppData\Roaming into the app's private storage, where nothing else sees it (gh's sign-in, npm's installs).
+# So it starts itself again outside the app, through a one-off Windows task, and waits for that run.
+# A test file shows whether a write lands in the app's storage.
+function Test-InsideClaudeApp {
+    $probe = "claude-rules-probe-$PID.tmp"
+    try { [IO.File]::WriteAllText((Join-Path $env:APPDATA $probe), '') } catch { return $false }
+    $trapped = [bool](Get-ChildItem "$env:LOCALAPPDATA\Packages\Claude_*\LocalCache\Roaming\$probe" -ErrorAction SilentlyContinue)
+    Remove-Item (Join-Path $env:APPDATA $probe) -ErrorAction SilentlyContinue
+    $trapped
+}
+$outside = 'Claude setup (outside the Claude app)'
+# The task's own run never starts another, even if the test were wrong.
+$isOutsideRun = (Get-ScheduledTask -TaskName $outside -ErrorAction SilentlyContinue).State -eq 'Running'
+if ($PSCommandPath -and -not $isOutsideRun -and (Test-InsideClaudeApp)) {
+    $pass = @(if ($Version) { '-Version', $Version }; if ($Quiet) { '-Quiet' }) -join ' '
+    # Its own window, so questions and sign-ins work; it stays open only if something went wrong, to show why.
+    $run = if ($Quiet) { "/d /c powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" $pass" }
+           else { "/d /c powershell -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" $pass || (pause & exit 1)" }
+    try {
+        Register-ScheduledTask -TaskName $outside -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $run) `
+            -Principal (New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive) -Force | Out-Null
+    } catch {
+        throw "This was started from inside the Claude app, and Windows wouldn't let it restart itself outside (often IT rules on a work computer). Double-click Get-ClaudeRules.cmd in File Explorer instead."
+    }
+    if (-not $Quiet) { Write-Host "Running this outside the Claude app, in a window of its own: answer any questions there." }
+    Start-ScheduledTask -TaskName $outside
+    # 267011: hasn't started yet; 267009: still running.
+    do { Start-Sleep 2; $code = (Get-ScheduledTaskInfo -TaskName $outside).LastTaskResult } while ($code -in 267009, 267011)
+    Unregister-ScheduledTask -TaskName $outside -Confirm:$false
+    if ($code -ne 0) { throw "The run outside the Claude app didn't finish (code $code). Its window said why." }
+    if (-not $Quiet) { Write-Host "All set (it ran outside the Claude app)." -ForegroundColor Green }
+    exit 0
+}
+
+# --- winget (Windows' package manager) installs everything below. A brand-new Windows has it, but only switches it on once the
+# Store has updated it, which can take a while after the first sign-in; registering it here does the same thing right away.
+if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    try { Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction Stop } catch { }
+    Update-Path
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue) -and -not $Quiet) {
+        Write-Host "Getting Windows' package manager (winget) from Microsoft..."
+        $bundle = Join-Path $env:TEMP 'winget.msixbundle'
+        try { Invoke-WebRequest https://aka.ms/getwinget -OutFile $bundle -UseBasicParsing; Add-AppxPackage $bundle -ErrorAction Stop } catch { }
+        Update-Path
+    }
+}
+
+# Asks a yes/no question that says what each answer does. Never asked under -Quiet.
+function Read-YesNo($question, $yes, $no) {
+    Write-Host "`n$question" -ForegroundColor Cyan
+    Write-Host "   y = $yes"
+    Write-Host "   n = $no" -ForegroundColor Yellow
+    do { $a = (Read-Host "   y or n? [y]").Trim().ToLower(); if (-not $a) { $a = 'y' } } until ($a -in 'y', 'n')
+    $a -eq 'y'
+}
+
+# Offers to install a missing program with winget (never under -Quiet). $ifNo says what won't work without it.
+# Returns whether it's there now.
+function Confirm-Program($test, $wingetId, $name, $why, $ifNo) {
+    if (Test-Has $test) { return $true }
     if ($Quiet -or -not (Get-Command winget -ErrorAction SilentlyContinue)) { return $false }
-    if ((Read-Host "$name isn't installed. $why Install it now? (y/n)") -notmatch '^y') { return $false }
+    if (-not (Read-YesNo "$name isn't installed. $why" 'install it now (Windows'' own installer, winget, does it; Windows may ask you to allow it)' $ifNo)) { return $false }
     winget install --id $wingetId --exact --source winget --accept-package-agreements --accept-source-agreements
-    # A fresh install isn't on this window's PATH yet: reload it from Windows.
-    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-    [bool](Get-Command $command -ErrorAction SilentlyContinue)
+    Update-Path
+    Test-Has $test
 }
 
 # Writes text as UTF-8 without a byte-order mark, which PowerShell 5.1's own file commands would add.
 function Write-Text($path, $text) { [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false)) }
 
 # --- GitHub CLI: installed and signed in? ---
-if (-not (Confirm-Program gh GitHub.cli 'The GitHub CLI (gh)' 'It downloads your rules from GitHub.')) {
+if (-not (Confirm-Program gh GitHub.cli 'The GitHub CLI (gh)' 'It downloads your rules from GitHub.' `
+    'stop here: nothing can be set up without it.')) {
     if ($Quiet) { Write-Host "Skipped: the GitHub CLI isn't installed. Run Get-ClaudeRules.cmd yourself once."; return }
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        throw "Windows' package manager (winget) isn't ready yet. Open the Microsoft Store, search for 'App Installer', click Update (or Get), then run this again."
+    }
     throw "The GitHub CLI isn't installed. Install it from https://cli.github.com, then run this again."
 }
 if (-not (Test-Gh auth status --hostname github.com)) {
@@ -55,7 +124,8 @@ if (-not (Test-Gh api "repos/$repo" --silent)) {
 }
 
 # --- Git: Claude downloads plugins with it, and commits with my private GitHub address. ---
-$hasGit = Confirm-Program git Git.Git 'Git' 'Claude uses it to download plugins and save your projects to GitHub.'
+$hasGit = Confirm-Program git Git.Git 'Git' 'Claude uses it to download plugins and save your projects to GitHub.' `
+    'skip it. This breaks most of the setup: Claude can''t download plugins or back up projects, and every update says so until Git is installed.'
 if ($hasGit) {
     # Lets git use gh's sign-in, so Claude can download plugins from private repos (setup-band) without a sign-in window.
     gh auth setup-git --hostname github.com
@@ -68,7 +138,40 @@ if ($hasGit) {
 } else {
     Write-Host "Skipped: Git isn't installed, so Claude can't download plugins yet. Install it from https://git-scm.com, then run this again."
 }
-$hasNode = Confirm-Program npm OpenJS.NodeJS.LTS 'Node.js' 'Some Claude plugins and tool servers (like ponytail) need it.'
+$hasNode = Confirm-Program npm OpenJS.NodeJS.LTS 'Node.js' 'Some Claude plugins and tool servers (like ponytail) need it.' `
+    'skip it. Plugins that need it (ponytail, if it''s on) won''t run and Claude may show their errors in chats; tool servers that start with npx won''t load.'
+
+# --- The Claude app itself (a Store-style app now; older copies installed into AnthropicClaude). Signing in to it stays mine. ---
+$hasClaudeApp = { (Get-AppxPackage | Where-Object PackageFamilyName -like 'Claude_*') -or (Test-Path "$env:LOCALAPPDATA\AnthropicClaude") }
+# Messages for something you chose not to install don't start with "Skipped", which the band reports as a problem.
+if (-not (Confirm-Program $hasClaudeApp Anthropic.Claude 'The Claude app' "It's where you chat with Claude." `
+    'skip it, if you use Claude in a terminal or will install the app yourself (https://claude.ai/download). Everything else still works.')) {
+    Write-Host "Not installed: the Claude app. Get it from https://claude.ai/download whenever you like."
+}
+
+# --- Claude Code's command-line tool (`claude`): installs plugins and tool servers, and opens chats in a terminal.
+# Anthropic's own installer puts it in .local\bin and keeps it updated, but doesn't add that folder to PATH, so this does.
+$claudeBin = Join-Path $HOME '.local\bin'
+$hasClaudeCli = { (Test-Path (Join-Path $claudeBin 'claude.exe')) -or (Get-Command claude -ErrorAction SilentlyContinue) }
+if (-not (Test-Has $hasClaudeCli)) {
+    if ($Quiet) {
+        Write-Host "Not installed: Claude Code's command-line tool. Run Get-ClaudeRules.cmd yourself to install it."
+    } elseif (Read-YesNo "Claude Code's command-line tool isn't installed. It installs plugins and tool servers right away, and runs Claude in a terminal." `
+        'install it now (Anthropic''s own installer)' `
+        'skip it. Plugins still arrive when you start a chat in the Claude app, but tool servers in plugins.json can''t be added until it, or the app, is installed.') {
+        # Its own window: Anthropic's installer ends with 'exit', which would otherwise end this script too.
+        & { $ErrorActionPreference = 'Continue'; & powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm https://claude.ai/install.ps1 | iex' }
+        if (-not (Test-Path (Join-Path $claudeBin 'claude.exe'))) { throw "Claude Code's command-line tool didn't install. Run this again to retry." }
+    }
+}
+if (Test-Path (Join-Path $claudeBin 'claude.exe')) {
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (($userPath -split ';') -notcontains $claudeBin) {
+        [Environment]::SetEnvironmentVariable('Path', "$($userPath.TrimEnd(';'));$claudeBin", 'User')
+        Write-Host "Added Claude Code's command-line tool to PATH. New terminal windows can run 'claude'."
+    }
+    if (($env:Path -split ';') -notcontains $claudeBin) { $env:Path += ";$claudeBin" }
+}
 
 # Fetched as base64 so PowerShell can't mangle the text encoding on the way.
 function Get-RepoFile($path) {
@@ -159,7 +262,12 @@ if (-not $claude) {
     & {
         # Claude's commands print progress to stderr; 'Continue' keeps PowerShell 5.1 from treating that as a failure.
         $ErrorActionPreference = 'Continue'
-        foreach ($market in ($on | ForEach-Object { ($_ -split '@')[1] } | Select-Object -Unique)) { & $claude plugin marketplace update $market *> $null }
+        foreach ($market in ($on | ForEach-Object { ($_ -split '@')[1] } | Select-Object -Unique)) {
+            # A marketplace new to this computer must be added before it can update; adding a known one does nothing.
+            $source = $want.extraKnownMarketplaces.$market.source.repo
+            if ($source) { & $claude plugin marketplace add $source *> $null }
+            & $claude plugin marketplace update $market *> $null
+        }
         foreach ($id in $on) { & $claude plugin install $id *> $null; & $claude plugin update $id *> $null }
     }
     $after = Get-PluginVersions
@@ -195,19 +303,39 @@ if ($servers.Count -gt 0 -and -not $claude) {
     }
 }
 
-# --- Weekly update: keep the newest copy of this script in .claude\claude-rules and run it quietly every week. ---
+# --- Automatic updates: keep the newest copy of this script in .claude\claude-rules and run it quietly, as `updates` in
+# settings.json says: signin (a minute after every sign-in, and Sundays), weekly (Sundays), or off (no task). ---
 $self = Join-Path $selfDir 'Get-ClaudeRules.ps1'
 [IO.File]::WriteAllBytes($self, (Get-RepoFile 'Get-ClaudeRules.ps1'))
-$task = 'Claude rules weekly update'
-if (-not (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)) {
+$mode = ([IO.File]::ReadAllText((Join-Path $selfDir 'settings.json')) | ConvertFrom-Json).updates
+if ($mode -notin 'signin', 'weekly', 'off') { $mode = 'signin' }
+$task = 'Claude rules weekly update'  # the band looks for this name
+$existing = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+$hasLogon = [bool]($existing.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' })
+if ($mode -eq 'off') {
+    if ($existing) {
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false
+        Write-Host "Removed the automatic update task: updates are off in settings.json. Run Get-ClaudeRules.cmd to update."
+    }
+} elseif (-not $existing -or $hasLogon -ne ($mode -eq 'signin')) {
     $log = Join-Path $selfDir 'last-run.log'
     # cmd does the logging: redirecting inside PowerShell 5.1 would turn npm's and gh's progress messages into errors.
     $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/d /c powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$self`" -Quiet > `"$log`" 2>&1"
-    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 12pm
+    $triggers = @(New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 12pm)
+    if ($mode -eq 'signin') {
+        $atLogon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+        $atLogon.Delay = 'PT1M'  # gives the network a minute to come up after sign-in
+        $triggers += $atLogon
+    }
     $when = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settings $when `
-        -Description "Runs Get-ClaudeRules.ps1 -Quiet: newest Claude rules, plugins and tools from github.com/$repo. Log: $log" | Out-Null
-    Write-Host "Set up a weekly Windows task ('$task', Sundays at noon, or at the next start if missed) that keeps all of this up to date."
+    try {
+        Register-ScheduledTask -TaskName $task -Action $action -Trigger $triggers -Settings $when -Force `
+            -Description "Runs Get-ClaudeRules.ps1 -Quiet: newest Claude rules, plugins and tools from github.com/$repo. Log: $log" -ErrorAction Stop | Out-Null
+        Write-Host "Set up a Windows task ('$task') that keeps all of this up to date: $(if ($mode -eq 'signin') { 'a minute after every sign-in, and ' })Sundays at noon (or at the next start if missed)."
+    } catch {
+        # Not worth failing the whole setup over: everything else is in place.
+        Write-Host "Couldn't set up automatic updates: Windows refused the task (often IT rules on a work computer). Everything else is set up; run Get-ClaudeRules.cmd yourself now and then to update." -ForegroundColor Yellow
+    }
 }
 
 # --- Tools: install or update the ones switched on in plugins.json's "tools". ---
@@ -235,4 +363,7 @@ if ($want.tools.rea) {
     }
 }
 
-if (-not $Quiet) { Write-Host "`nAll set. Start a new chat in Claude to use everything." -ForegroundColor Green }
+if (-not $Quiet) {
+    Write-Host "`nAll set. If Claude is open, close it fully and start it again; then start a new chat to use everything." -ForegroundColor Green
+    Write-Host "The first time you run 'claude' in a terminal, it asks you to sign in there too."
+}
