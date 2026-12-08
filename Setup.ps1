@@ -11,7 +11,7 @@ Both repos are also downloaded into your projects folder. Then it runs your own 
 this computer and (if you chose them) automatic updates from your repos. After that nothing comes from the kit.
 Running it again is safe: whatever already exists is kept, and only missing pieces are added.
 #>
-$KitVersion = '1.3.1'
+$KitVersion = '1.3.2'
 $kit = 'DontGoToCollege/claude-starter-kit'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower
@@ -119,28 +119,104 @@ Good to know:
 "@
 $null = Read-Host "Press Enter to start, or close this window to stop (nothing has changed yet)"
 
-# --- winget (Windows' package manager) installs the programs. A brand-new Windows has it, but only switches it on once the
-# Store has updated it, which can take a while after the first sign-in; registering it here does the same thing right away.
-if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+# --- Installing programs. Usually winget (Windows' package manager) does it. It comes with Windows, but through the Store's
+# App Installer, which a brand-new, trimmed-down or broken Windows may not have working. Only when a program is missing:
+# Repair-Winget switches winget on, or installs it from Microsoft's own GitHub release with the parts it needs; if this
+# Windows can't run it at all, Install-Direct gets the program's own installer from its maker instead.
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+function Test-Winget {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return $false }
+    $ErrorActionPreference = 'Continue'; & winget --version *> $null; $LASTEXITCODE -eq 0
+}
+function Get-GitHubAsset($repo, $pattern) {
+    # In a variable first: PowerShell 5.1 passes a downloaded list down a pipeline as one item.
+    $release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing
+    $release.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1 -ExpandProperty browser_download_url
+}
+# Downloads to TEMP. -Signed: an installer runs only with a valid signature, so a tampered download never does.
+function Get-Download($url, [switch]$Signed) {
+    if (-not $url) { throw "couldn't find the download" }
+    $file = Join-Path $env:TEMP (Split-Path $url -Leaf)
+    Invoke-WebRequest $url -OutFile $file -UseBasicParsing
+    if ($Signed -and (Get-AuthenticodeSignature $file).Status -ne 'Valid') {
+        Remove-Item $file -ErrorAction SilentlyContinue
+        throw "$(Split-Path $url -Leaf) isn't signed properly, so it wasn't run"
+    }
+    $file
+}
+$script:wingetTried = $false
+function Repair-Winget {
+    if ($script:wingetTried -or (Test-Winget)) { return }
+    $script:wingetTried = $true
+    # Installed but not switched on yet (a brand-new Windows): registering does what the Store would.
     try { Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction Stop } catch { }
     Update-Path
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Write-Host "Getting Windows' package manager (winget) from Microsoft..."
-        $bundle = Join-Path $env:TEMP 'winget.msixbundle'
-        try { Invoke-WebRequest https://aka.ms/getwinget -OutFile $bundle -UseBasicParsing; Add-AppxPackage $bundle -ErrorAction Stop } catch { }
-        Update-Path
+    if (Test-Winget) { return }
+    Write-Host "Windows' package manager (winget) isn't working here (no Microsoft Store, say). Installing it from Microsoft's own download..."
+    try {
+        $bundle = Get-Download (Get-GitHubAsset 'microsoft/winget-cli' '\.msixbundle$')
+        $zip = Get-Download (Get-GitHubAsset 'microsoft/winget-cli' '^DesktopAppInstaller_Dependencies\.zip$')
+        $deps = Join-Path $env:TEMP 'winget-dependencies'
+        Remove-Item -Recurse -Force $deps -ErrorAction SilentlyContinue
+        Expand-Archive $zip $deps
+        # The parts winget needs (VCLibs, Windows App Runtime), for this computer's kind of processor.
+        $parts = @(Get-ChildItem $deps -Recurse -Include *.appx, *.msix | Where-Object { $_.FullName -match "[\\_]$arch[\\_.]" } | Select-Object -ExpandProperty FullName)
+        if ($parts) { Add-AppxPackage $bundle -DependencyPath $parts -ErrorAction Stop } else { Add-AppxPackage $bundle -ErrorAction Stop }
+    } catch { }
+    Update-Path
+    # winget's command lives in WindowsApps, which a fresh install may not have added to PATH yet.
+    $apps = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
+    if (($env:Path -split ';') -notcontains $apps) { $env:Path += ";$apps" }
+    if (Test-Winget) { Write-Host 'winget works now.' }
+    else { Write-Host "winget can't run on this Windows, so programs come straight from their makers instead." -ForegroundColor Yellow }
+}
+# The program's own installer, from its maker, for a Windows where winget can't run. Returns whether it finished.
+function Install-Direct($wingetId) {
+    try {
+        $url = switch ($wingetId) {
+            'GitHub.cli' { Get-GitHubAsset 'cli/cli' "_windows_$(if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' })\.msi$" }
+            'Git.Git' { Get-GitHubAsset 'git-for-windows/git' "^Git-[\d.]+-$(if ($arch -eq 'arm64') { 'arm64' } else { '64-bit' })\.exe$" }
+            'OpenJS.NodeJS.LTS' {
+                $all = Invoke-RestMethod https://nodejs.org/dist/index.json -UseBasicParsing
+                $lts = @($all | Where-Object { $_.lts })[0]
+                # Not every version has an ARM installer; the x64 one runs on ARM too.
+                $a = if ($arch -eq 'arm64' -and $lts.files -contains 'win-arm64-msi') { 'arm64' } else { 'x64' }
+                "https://nodejs.org/dist/$($lts.version)/node-$($lts.version)-$a.msi"
+            }
+            default { return $false }  # no maker's installer known (the Claude app): the caller says where to get it
+        }
+        Write-Host "Downloading $(Split-Path $url -Leaf) from its maker. Windows may ask you to allow the installer: say yes."
+        $file = Get-Download $url -Signed
+        $p = if ($file -like '*.msi') { Start-Process msiexec.exe "/i `"$file`" /passive /norestart" -Wait -PassThru }
+             else { Start-Process $file '/VERYSILENT /NORESTART /SP-' -Wait -PassThru }
+        $p.ExitCode -in 0, 3010  # 3010: done, a restart finishes it
+    } catch {
+        Write-Host "Couldn't install it from its maker: $($_.Exception.Message)" -ForegroundColor Yellow
+        $false
     }
 }
-$noWinget = "Windows' package manager (winget) isn't ready yet. Open the Microsoft Store, search for 'App Installer', click Update (or Get), then run this again."
+# $test is a command name, or a scriptblock that says whether something is installed.
+function Test-Has($test) { if ($test -is [scriptblock]) { [bool](& $test) } else { [bool](Get-Command $test -ErrorAction SilentlyContinue) } }
+# winget if it works (fixing it first if it doesn't), else the maker's installer. Returns whether it's there now.
+function Install-Program($test, $wingetId) {
+    Repair-Winget
+    if (Test-Winget) {
+        & { $ErrorActionPreference = 'Continue'; winget install --id $wingetId --exact --source winget --accept-package-agreements --accept-source-agreements }
+        Update-Path
+        if (Test-Has $test) { return $true }
+        Write-Host "winget didn't install it, so trying its maker's own installer..."
+    }
+    Install-Direct $wingetId | Out-Null
+    Update-Path
+    Test-Has $test
+}
 
-# Offers to install a missing program with winget, explaining what no means. Returns whether it's there now.
+# Offers to install a missing program, explaining what no means. Returns whether it's there now.
 function Confirm-Program($command, $wingetId, $name, $why, $ifNo) {
     if (Get-Command $command -ErrorAction SilentlyContinue) { return $true }
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw $noWinget }
-    if (-not (Read-YesNo "$name isn't installed" $why "install it now (Windows' own installer, winget, does it)" $ifNo)) { return $false }
-    winget install --id $wingetId --exact --source winget --accept-package-agreements --accept-source-agreements
-    Update-Path
-    [bool](Get-Command $command -ErrorAction SilentlyContinue)
+    if (-not (Read-YesNo "$name isn't installed" $why "install it now (with winget, Windows' own installer; or from its maker, if winget can't run here)" $ifNo)) { return $false }
+    Install-Program $command $wingetId
 }
 
 # "~\Claude Projects" -> "C:\Users\<you>\Claude Projects". Settings keep the ~ form so they suit every computer.
