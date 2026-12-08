@@ -11,7 +11,7 @@ Both repos are also downloaded into your projects folder. Then it runs your own 
 this computer and automatic updates from your repos. After that nothing comes from the kit.
 Running it again is safe: whatever already exists is kept, and only missing pieces are added.
 #>
-$KitVersion = '1.4.2'
+$KitVersion = '1.4.3'
 $kit = 'DontGoToCollege/claude-starter-kit'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # PowerShell 5.1's progress bar makes downloads many times slower
@@ -294,8 +294,7 @@ do {
     $login = $me.login
     $pick = Read-Pick "You're signed in to GitHub as $login" 'Your repos will be made in this account, and Claude will back up your projects to it.' ([ordered]@{
         '1' = "use $login"
-        '2' = "sign in with a different GitHub account now. $login stays signed in too, and setup switches back to it if it stops
-       early or only makes repos."
+        '2' = "sign in with a different GitHub account ($login stays signed in; setup switches back if it stops early)"
         '3' = 'stop here, so nothing is made in the wrong account'
     }) '1'
     if ($pick -eq '3') { Stop-Setup 'Stopped: nothing was made.' }
@@ -333,8 +332,7 @@ while ((Test-RepoUsed $repo) -and -not (Test-Gh api "repos/$repo/contents/settin
         $does["$k"] = 'kit', $r; $k++
     }
     if ($hasOwnScript) {
-        $options["$k"] = "use $repo as it is: setup makes and changes nothing, and runs that repo's own Get-ClaudeRules.ps1
-       to set up this computer (your other setup, not the kit's)"
+        $options["$k"] = "use it as it is: setup changes nothing in it and runs its own Get-ClaudeRules.ps1 for this computer"
         $does["$k"] = 'own', $repo; $k++
     }
     $options["$k"] = "make $login/claude-rules-$n, a new private repo for the kit's rules"; $does["$k"] = 'new', "$login/claude-rules-$n"; $k++
