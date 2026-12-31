@@ -6,7 +6,8 @@ A week of changes to how Claude works for me: mostly testing, subagents and not 
 
 1. Download **Add-Upgrades.cmd** from the [latest release](https://github.com/DontGoToCollege/claude-starter-kit/releases/latest).
 2. Double-click it (if Windows shows "Windows protected your PC": **More info**, then **Run anyway**).
-3. Type the numbers you want, or press Enter for all. Start a new Claude chat.
+3. Type the numbers you want, press Enter for all, or `n` for none.
+4. It then asks whether to add [house-rules](#house-rules-the-same-habits-enforced-by-code) too (the answer is no unless you type `y`). Start a new Claude chat.
 
 It adds the picked rules to your `~\.claude\CLAUDE.md` in one marked block and saves a copy of the old file first. Running it again replaces the block; deleting the block removes the rules. You don't need the starter kit for this. If you do use the kit, it also publishes the change to your rules repo, or tells you to.
 
@@ -26,9 +27,18 @@ It adds the picked rules to your `~\.claude\CLAUDE.md` in one marked block and s
 | 10. Two chats, one project | One rule: never release without the other chat's work. | Same, plus an exception for urgent fixes. | No clobbered work, no stuck crash fix. |
 | 11. Version by the name | The version was in the source. | It's also in the window title. | You know which build you're looking at. |
 
-## Also new, but not in the script
+## house-rules: the same habits, enforced by code
 
-These are enforced by code, not just asked for. Most live in my [house-rules](https://github.com/DontGoToCollege/house-rules) plugin, which is wired to my GitHub account and folders, so **look, don't install it as is**.
+My [house-rules](https://github.com/DontGoToCollege/house-rules) plugin does by code what rules only ask for. Say `y` to the script's last question to get it:
+
+- You get **your own copy**, a public fork on your GitHub account. Nothing keeps coming from me.
+- It works in your projects folder and with your GitHub account. If you don't use the starter kit, it asks where your projects live and saves that in `~\.claude\house-rules.json`.
+- My chat sync and test PC stay off for you.
+- It needs GitHub's `gh` tool, signed in, and the `claude` command (Claude Code). The starter kit installs both.
+- With the starter kit, ask Claude *"add house-rules to my plugins.json"* so your other computers get it too.
+- To remove it: ask Claude to uninstall the house-rules plugin.
+
+What's new in it, plus two other changes:
 
 | What | Before | After |
 |---|---|---|

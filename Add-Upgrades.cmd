@@ -1,6 +1,6 @@
 <# :
 @echo off
-rem Claude upgrades: double-click to pick working rules and add them to your Claude. Read WHATS-NEW.md first.
+rem Claude upgrades: double-click to pick working rules (and the house-rules plugin) for your Claude. Read WHATS-NEW.md first.
 set "SELF=%~f0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:SELF))) %*"
 pause
@@ -48,23 +48,26 @@ Every app shows its version by its name, top left: the window title reads "Name 
 '@)
 )
 
+$dir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+$utf8 = New-Object Text.UTF8Encoding $false
+
+# The rules step, on its own so that leaving it early still gets to house-rules below.
+& {
 Write-Host "Claude upgrades: extra working rules for your CLAUDE.md`n" -ForegroundColor Cyan
 for ($i = 0; $i -lt $rules.Count; $i++) {
     Write-Host ('{0,3}. {1}' -f ($i + 1), $rules[$i][0])
     Write-Host ('     ' + $rules[$i][1]) -ForegroundColor DarkGray
 }
 Write-Host "`nRunning this again replaces what you picked last time."
-if (-not $Pick) { $Pick = Read-Host 'Numbers to add (like 2,4,7), Enter for all, n to quit' }
+if (-not $Pick) { $Pick = Read-Host 'Numbers to add (like 2,4,7), Enter for all, n for none' }
 $Pick = "$Pick".Trim()
-if ($Pick -eq 'n') { Write-Host 'Nothing changed.'; return }
+if ($Pick -eq 'n') { Write-Host 'No rules added.'; return }
 if ($Pick -eq '' -or $Pick -eq 'all') { $numbers = 1..$rules.Count }
 elseif ($Pick -match '^\d+([ ,]+\d+)*$') { $numbers = [int[]]($Pick -split '[ ,]+') | Sort-Object -Unique }
 else { Write-Host "Didn't understand '$Pick'. Nothing changed." -ForegroundColor Red; return }
 if ($numbers | Where-Object { $_ -lt 1 -or $_ -gt $rules.Count }) { Write-Host "Numbers go from 1 to $($rules.Count). Nothing changed." -ForegroundColor Red; return }
 
-$dir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
 $file = Join-Path $dir 'CLAUDE.md'
-$utf8 = New-Object Text.UTF8Encoding $false
 $old = if (Test-Path $file) { [IO.File]::ReadAllText($file) } else { '' }
 
 # A starter-kit computer gets CLAUDE.md from GitHub on each update, so the change has to be published.
@@ -113,3 +116,52 @@ if ($repo) {
     if (-not $published) { Write-Host 'Now open a Claude chat and say "publish my rules", or your next update puts the old rules back.' -ForegroundColor Yellow }
 }
 Write-Host "Start a new Claude chat to use them. To remove them, delete the part between the claude-upgrades lines in CLAUDE.md."
+}
+
+# --- house-rules: the same habits enforced by code, as your own copy of the plugin. ---
+Write-Host "`nAlso add house-rules? A Claude plugin that stops private data going to GitHub, holds releases until checks pass, and more." -ForegroundColor Cyan
+Write-Host "You get your own copy (a public fork on your GitHub account), so nothing keeps coming from its maker."
+if ((Read-Host 'Add it? y or n [n]') -notmatch '^\s*y') { Write-Host 'house-rules not added.'; return }
+$upstream = 'DontGoToCollege/house-rules'
+try {
+    $ErrorActionPreference = 'Continue'  # gh and claude write to stderr without failing; their exit codes are checked
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "GitHub's tool (gh) isn't installed (get it at cli.github.com)" }
+    if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { throw "the claude command isn't installed (get Claude Code at claude.com/claude-code)" }
+    $login = gh api user --jq .login 2>$null
+    if ($LASTEXITCODE -or -not $login) { throw "you're not signed in to GitHub (run: gh auth login)" }
+    $have = $login -eq $upstream.Split('/')[0]
+    if (-not $have) {
+        $parent = gh api "repos/$login/house-rules" --jq .parent.full_name 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            if ($parent -ne $upstream) { throw "you already have a different repo called $login/house-rules" }
+            $have = $true
+        }
+    }
+    # Before the plugin goes in, so it never runs without knowing your projects folder. The starter kit's settings say it already.
+    $kit = Test-Path (Join-Path $dir 'claude-rules\settings.json')
+    $config = Join-Path $dir 'house-rules.json'
+    if (-not $kit -and -not (Test-Path $config)) {
+        while ($true) {
+            $folder = "$(Read-Host 'Which folder do your projects live in? [~\Claude Projects]')".Trim()
+            if (-not $folder) { $folder = '~\Claude Projects' }
+            if ($folder -match '^(~([\\/]|$)|[A-Za-z]:[\\/]|\\\\)') { break }
+            Write-Host 'Type a full path like D:\Projects, or one starting with ~ (your user folder).' -ForegroundColor Yellow
+        }
+        New-Item -ItemType Directory -Force $dir -ErrorAction Stop | Out-Null
+        [IO.File]::WriteAllText($config, (@{ projectsFolder = $folder } | ConvertTo-Json), $utf8)
+        Write-Host "Saved your projects folder in $config"
+    }
+    if (-not $have) {
+        gh repo fork $upstream --clone=false
+        if ($LASTEXITCODE) { throw "GitHub couldn't copy it to your account" }
+    }
+    claude plugin marketplace add "$login/house-rules"
+    if ($LASTEXITCODE) { throw "Claude couldn't add $login/house-rules (a new copy can take a minute: run this again)" }
+    claude plugin install house-rules@house-rules
+    if ($LASTEXITCODE) { throw "Claude couldn't install it (run this again)" }
+} catch {
+    Write-Host "house-rules was not added: $($_.Exception.Message)." -ForegroundColor Red
+    return
+}
+Write-Host "house-rules added. Start a new Claude chat to use it." -ForegroundColor Green
+if ($kit) { Write-Host 'For your other computers, ask Claude: "add house-rules to my plugins.json".' }
