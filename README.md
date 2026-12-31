@@ -4,6 +4,8 @@ A ready-made way of working with Claude on Windows: every project gets its own f
 
 You run it once. It gives you your own copy of everything, on your own GitHub account: your rules, your settings, the scripts that set up and update your computers, and a status band for Claude. After that you never need this kit again. It's all yours to change, and you change it by asking Claude.
 
+**Just want the newest working rules?** [WHATS-NEW.md](WHATS-NEW.md) lists what changed, and `Add-Upgrades.cmd` from the [latest release](https://github.com/DontGoToCollege/claude-starter-kit/releases/latest) adds the ones you pick.
+
 ## What you need
 
 - Windows 10 or 11
@@ -117,6 +119,7 @@ Setup warns you about these as you go. Here they are in one place, with what you
 | `Setup.ps1` | The one-time setup: explains itself, asks the questions and makes your repos |
 | `template/rules/` | What your `claude-rules` repo starts with, including your own setup and publish scripts |
 | `template/band/` | What your `setup-band` repo starts with |
+| `Add-Upgrades.cmd` | Optional add-on: pick newer working rules and add them to your Claude ([what they are](WHATS-NEW.md)) |
 | `build.ps1` | For whoever runs the kit: archives a version before it's released |
 
 ## License
