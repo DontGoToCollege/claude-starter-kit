@@ -35,7 +35,7 @@ My [house-rules](https://github.com/DontGoToCollege/house-rules) plugin does by 
 - It works in your projects folder and with your GitHub account. If you don't use the starter kit, it asks where your projects live and saves that in `~\.claude\house-rules.json`.
 - My chat sync and test PC stay off for you.
 - It needs GitHub's `gh` tool, signed in, and the `claude` command (Claude Code). The starter kit installs both.
-- With the starter kit, ask Claude *"add house-rules to my plugins.json"* so your other computers get it too.
+- With the starter kit, ask Claude *"put house-rules from <your account>/house-rules in my plugins.json"* so your other computers get it too.
 - To remove it: ask Claude to uninstall the house-rules plugin.
 
 What's new in it, plus two other changes:

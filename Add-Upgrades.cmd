@@ -140,12 +140,14 @@ try {
     # Before the plugin goes in, so it never runs without knowing your projects folder. The starter kit's settings say it already.
     $kit = Test-Path (Join-Path $dir 'claude-rules\settings.json')
     $config = Join-Path $dir 'house-rules.json'
-    if (-not $kit -and -not (Test-Path $config)) {
+    # (never for the maker's own account: with that file the plugin stops syncing their chats)
+    if (-not $kit -and -not (Test-Path $config) -and $login -ne $upstream.Split('/')[0]) {
         while ($true) {
             $folder = "$(Read-Host 'Which folder do your projects live in? [~\Claude Projects]')".Trim()
             if (-not $folder) { $folder = '~\Claude Projects' }
-            if ($folder -match '^(~([\\/]|$)|[A-Za-z]:[\\/]|\\\\)') { break }
-            Write-Host 'Type a full path like D:\Projects, or one starting with ~ (your user folder).' -ForegroundColor Yellow
+            $full = ($folder -replace '^~(?=[\\/])', $HOME -replace '\\', '/').TrimEnd('/')
+            if ($folder -match '^(~[\\/]|[A-Za-z]:[\\/]|\\\\)' -and $full -notmatch '^[A-Za-z]:$|/\.\.?(/|$)' -and -not "$($HOME -replace '\\', '/')/".StartsWith("$full/", [StringComparison]::OrdinalIgnoreCase)) { break }
+            Write-Host 'Type a full path to a folder, like D:\Projects or ~\Claude Projects (not a whole drive, not your user folder itself).' -ForegroundColor Yellow
         }
         New-Item -ItemType Directory -Force $dir -ErrorAction Stop | Out-Null
         [IO.File]::WriteAllText($config, (@{ projectsFolder = $folder } | ConvertTo-Json), $utf8)
@@ -154,6 +156,13 @@ try {
     if (-not $have) {
         gh repo fork $upstream --clone=false
         if ($LASTEXITCODE) { throw "GitHub couldn't copy it to your account" }
+    }
+    # Added before from somewhere else (the maker's)? Out with it first, so nothing is left coming from there.
+    $known = Join-Path $dir 'plugins\known_marketplaces.json'
+    $had = if (Test-Path $known) { ([IO.File]::ReadAllText($known) | ConvertFrom-Json).'house-rules' }
+    if ($had -and $had.source.repo -ne "$login/house-rules") {
+        claude plugin marketplace remove house-rules
+        if ($LASTEXITCODE) { throw "Claude couldn't remove the house-rules you had before" }
     }
     claude plugin marketplace add "$login/house-rules"
     if ($LASTEXITCODE) { throw "Claude couldn't add $login/house-rules (a new copy can take a minute: run this again)" }
@@ -164,4 +173,4 @@ try {
     return
 }
 Write-Host "house-rules added. Start a new Claude chat to use it." -ForegroundColor Green
-if ($kit) { Write-Host 'For your other computers, ask Claude: "add house-rules to my plugins.json".' }
+if ($kit) { Write-Host "For your other computers, ask Claude: `"put house-rules from $login/house-rules in my plugins.json`"." }
